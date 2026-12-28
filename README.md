@@ -49,3 +49,12 @@ Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `backend/.env`, then run `npm run seed
 - Frontend production build: `cd frontend && npm run build`
 - Initial admin: `cd backend && npm run seed`
 \n## Admin testing workflow\n1. Sign in with an admin account.\n2. Open Employee management and create demo employee accounts.\n3. Open Sheet dashboard, choose a date and one employee, then unlock the sheet.\n4. Add, edit or delete tasks for that selected employee. Manual unlock remains in effect for that date until an admin locks it again; the scheduler will not re-lock a manually overridden date.\n
+## Historical data import and export
+- Admins can use **Sheet dashboard → Historical data · Import & export**.
+- Import a CSV with required columns `date`, `employeeName` (or `employeeEmail`), `title`, and `plannedMinutes`. Dates must be `YYYY-MM-DD`; minutes must be whole numbers from 1 to 1440.
+- Optional columns: `department`, `category`, `startTime`, `endTime`, `withPeople`, `status`, `projectNumber`, `projectTitle`.
+- Employee records must already exist in Employee management. The importer matches by email when provided, otherwise by employee name. Inactive accounts are rejected.
+- Import previews the selected file, skips exact duplicate tasks, and reports invalid rows. Imported historical tasks are inserted even if their planning dates are locked.
+- Export supports the full history or a date range, and follows the selected employee filter when one is selected. CSV includes employee, department, date, task, planned minutes, category, time, status and project details.
+- The import API accepts up to 10,000 records per batch. Back up MongoDB before a large historical import.
+- A sample file is included as `DailyFlow_Import_Template.csv`.

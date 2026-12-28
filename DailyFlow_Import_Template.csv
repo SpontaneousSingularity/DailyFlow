@@ -1,0 +1,2 @@
+date,employeeName,employeeEmail,department,title,plannedMinutes,category,startTime,endTime,withPeople,status,projectNumber,projectTitle
+2026-12-28,Example Employee,example@company.com,Accounts,Review monthly report,45,Assignment,09:00,09:45,,Planned,,
