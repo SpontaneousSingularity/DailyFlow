@@ -1,0 +1,3 @@
+const BASE=import.meta.env.VITE_API_URL||"http://localhost:5000/api";
+export function getToken(){return localStorage.getItem("dailyflow_token");}
+export async function api(path,options={}){const headers={"Content-Type":"application/json",...(options.headers||{})};if(getToken())headers.Authorization=`Bearer ${getToken()}`;const res=await fetch(`${BASE}${path}`,{...options,headers});if(res.status===204)return null;const type=res.headers.get("content-type")||"";if(!res.ok){let msg="Request failed";try{msg=(await res.json()).message||msg}catch{}throw new Error(msg)}return type.includes("application/pdf")?res.blob():res.json();}

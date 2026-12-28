@@ -1,0 +1,13 @@
+import {Router} from "express";import PDFDocument from "pdfkit";import Task from "../models/Task.js";import User from "../models/User.js";import {auth,allow} from "../middleware/auth.js";import {localDate} from "../utils/date.js";
+const r=Router();r.use(auth,allow("ceo"));
+r.get("/ceo.pdf",async(req,res)=>{const date=req.query.date||localDate();const tasks=await Task.find({date}).populate("user","name department").sort({"user.name":1});const staff=await User.find({active:true,role:"employee"});const total=tasks.reduce((s,t)=>s+t.plannedMinutes,0);const submitted=new Set(tasks.map(t=>String(t.user?._id))).size;
+res.setHeader("Content-Type","application/pdf");res.setHeader("Content-Disposition",`attachment; filename="DailyFlow_CEO_Executive_Brief_${date}.pdf"`);const doc=new PDFDocument({size:"A4",margin:48});doc.pipe(res);
+doc.fillColor("#147d83").fontSize(10).text("DAILYFLOW  /  MANAGEMENT INTELLIGENCE");doc.moveDown(.5);doc.fillColor("#173b52").fontSize(24).text("Daily Executive Brief");doc.fillColor("#627583").fontSize(9).text(`${date} · Confidential · Planned work only`);doc.moveDown(1.5);
+doc.fillColor("#173b52").fontSize(15).text("Executive snapshot");doc.moveDown(.5);doc.fillColor("#243746").fontSize(11).text(`Active employees: ${staff.length}    Employees with tasks: ${submitted}    Tasks planned: ${tasks.length}    Planned time: ${(total/60).toFixed(1)} hours`);doc.moveDown();
+doc.fontSize(15).fillColor("#173b52").text("Planning participation");doc.moveDown(.4);doc.fontSize(10).fillColor("#243746").text(`${Math.max(0,staff.length-submitted)} active employees have no task records for this date. Follow up with the relevant employees or managers.`);
+doc.moveDown();doc.fontSize(15).fillColor("#173b52").text("Planned work overview");doc.moveDown(.4);
+const categories={};for(const t of tasks)categories[t.category]=(categories[t.category]||0)+t.plannedMinutes;
+for(const [cat,min] of Object.entries(categories).sort((a,b)=>b[1]-a[1]))doc.fontSize(10).fillColor("#243746").text(`${cat}: ${(min/60).toFixed(2)} hours (${total?(min/total*100).toFixed(1):0}%)`);
+doc.moveDown();doc.fontSize(15).fillColor("#173b52").text("Management follow-up");doc.moveDown(.4);doc.fontSize(10).fillColor("#243746").text("Review missing submissions and coordinate work where needed. This report uses planned minutes, which are not verified actual time or a measure of individual productivity. AI-generated recommendations will be added only when supported by sufficient evidence.");
+doc.moveDown(2);doc.fontSize(8).fillColor("#627583").text("DAILYFLOW · CEO EXECUTIVE BRIEF ONLY");doc.end();});
+export default r;

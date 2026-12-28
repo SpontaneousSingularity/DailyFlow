@@ -1,0 +1,3 @@
+export function localDate(){return new Intl.DateTimeFormat("en-CA",{timeZone:process.env.TIME_ZONE||"Asia/Kolkata"}).format(new Date());}
+export function isLockedByTime(date){if(date!==localDate())return true;const p=new Intl.DateTimeFormat("en-GB",{timeZone:process.env.TIME_ZONE||"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date()).split(":").map(Number);return p[0]>(+(process.env.LOCK_HOUR||10))||(p[0]===(+(process.env.LOCK_HOUR||10))&&p[1]>=(+(process.env.LOCK_MINUTE||30)));}
+export function effectiveLocked(date,lock){return lock?.manualOverride?!!lock.locked:isLockedByTime(date);}
