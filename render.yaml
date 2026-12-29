@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: dailyflow-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: TIME_ZONE
+        value: Asia/Kolkata
+      - key: LOCK_HOUR
+        value: "10"
+      - key: LOCK_MINUTE
+        value: "30"
+      - key: TRUST_PROXY
+        value: "1"

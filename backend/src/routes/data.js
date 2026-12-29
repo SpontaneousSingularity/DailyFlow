@@ -1,65 +1,287 @@
-import {Router} from "express";
+import crypto from "crypto";
+import { Router } from "express";
 import Task from "../models/Task.js";
 import User from "../models/User.js";
 import Project from "../models/Project.js";
-import {auth,allow} from "../middleware/auth.js";
-import {asyncHandler} from "../middleware/error.js";
+import { auth, allow } from "../middleware/auth.js";
+import { asyncHandler } from "../middleware/error.js";
+import { logActivity } from "../middleware/audit.js";
+import { TASK_STATUSES, isValidDate, normalizeTime } from "../utils/validate.js";
 
-const r=Router();
-r.use(auth,allow("admin","ceo"));
-const columns=["date","employeeName","employeeEmail","department","title","plannedMinutes","category","startTime","endTime","withPeople","status","projectNumber","projectTitle"];
-const csvCell=(v)=>{const s=String(v??"");return /[",\n\r]/.test(s)?`"${s.replace(/"/g,'""')}"`:s;};
+const r = Router();
+r.use(auth, allow("admin", "ceo"));
 
-r.get("/export.csv",asyncHandler(async(req,res)=>{
-  const filter={};
-  if(req.query.dateFrom||req.query.dateTo){filter.date={};if(req.query.dateFrom)filter.date.$gte=req.query.dateFrom;if(req.query.dateTo)filter.date.$lte=req.query.dateTo;}
-  if(req.query.userId)filter.user=req.query.userId;
-  const tasks=await Task.find(filter).populate("user","name email department").populate("project","projectNumber title").sort({date:1}).lean();
-  const lines=[columns.join(","),...tasks.map(t=>[
-    t.date,t.user?.name,t.user?.email,t.user?.department,t.title,t.plannedMinutes,t.category,t.startTime,t.endTime,t.withPeople,t.status,t.project?.projectNumber,t.project?.title
-  ].map(csvCell).join(","))];
-  const filename=`DailyFlow_Export_${req.query.dateFrom||"all"}_to_${req.query.dateTo||"all"}.csv`;
-  res.setHeader("Content-Type","text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition",`attachment; filename="${filename}"`);
-  res.send("\uFEFF"+lines.join("\r\n"));
-}));
+const MAX_IMPORT_ROWS = 10000;
+const COLUMNS = [
+  "date",
+  "employeeName",
+  "employeeEmail",
+  "department",
+  "title",
+  "plannedMinutes",
+  "category",
+  "startTime",
+  "endTime",
+  "withPeople",
+  "status",
+  "projectNumber",
+  "projectTitle"
+];
 
-r.post("/import",allow("admin"),asyncHandler(async(req,res)=>{
-  const rows=req.body?.records;
-  if(!Array.isArray(rows)||rows.length===0)return res.status(400).json({message:"Upload a CSV containing at least one task row."});
-  if(rows.length>10000)return res.status(400).json({message:"Import is limited to 10,000 rows per batch."});
-  const users=await User.find({}).select("name email department active").lean();
-  const byEmail=new Map(users.map(u=>[u.email.toLowerCase(),u]));
-  const byName=new Map(users.map(u=>[u.name.trim().toLowerCase(),u]));
-  const projects=await Project.find({}).select("projectNumber title").lean();
-  const projectByKey=new Map(projects.flatMap(p=>[[String(p.projectNumber||"").toLowerCase(),p],[String(p.title||"").toLowerCase(),p]]));
-  const valid=[],issues=[];
-  rows.forEach((row,i)=>{
-    const line=i+2;
-    const date=String(row.date||"").trim();
-    const title=String(row.title||row.task||row.taskDetail||"").trim();
-    const mins=Number(row.plannedMinutes??row.durationInMin??row.duration);
-    const email=String(row.employeeEmail||row.email||"").trim().toLowerCase();
-    const name=String(row.employeeName||row.employee||row.staff||row.name||"").trim().toLowerCase();
-    const owner=(email&&byEmail.get(email))||(!email&&name&&byName.get(name))||(name&&byName.get(name));
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(`${date}T00:00:00`))||new Date(`${date}T00:00:00.000Z`).toISOString().slice(0,10)!==date){issues.push({row:line,message:"Date must use YYYY-MM-DD."});return;}
-    if(!title){issues.push({row:line,message:"Task description is missing."});return;}
-    if(!Number.isInteger(mins)||mins<1||mins>1440){issues.push({row:line,message:"Planned minutes must be a whole number from 1 to 1440."});return;}
-    if(!owner){issues.push({row:line,message:`Employee not found: ${row.employeeEmail||row.employeeName||row.employee||"blank"}. Create or correct the employee account first.`});return;}
-    if(!owner.active){issues.push({row:line,message:`Employee account is inactive: ${owner.name}.`});return;}
-    const projectKey=String(row.projectNumber||row.projectTitle||row.project||"").trim().toLowerCase();
-    const project=projectKey?projectByKey.get(projectKey)||null:null;
-    valid.push({user:owner._id,date,title:title.slice(0,240),plannedMinutes:mins,category:String(row.category||"Assignment").trim()||"Assignment",startTime:String(row.startTime||"").trim(),endTime:String(row.endTime||"").trim(),withPeople:String(row.withPeople||row.people||"").trim(),status:["Planned","In Progress","Completed","Not Completed"].includes(row.status)?row.status:"Planned",project:project?project._id:null});
-  });
-  // Avoid creating exact duplicates already in the database or repeated inside this upload.
-  const seen=new Set();const candidates=[];
-  for(const item of valid){const key=[String(item.user),item.date,item.title.toLowerCase(),item.plannedMinutes].join("|");if(seen.has(key))continue;seen.add(key);candidates.push(item);}
-  const dates=[...new Set(candidates.map(x=>x.date))];
-  const ids=[...new Set(candidates.map(x=>String(x.user)))];
-  const existing=dates.length?await Task.find({date:{$in:dates},user:{$in:ids}}).select("user date title plannedMinutes").lean():[];
-  const existingKeys=new Set(existing.map(t=>[String(t.user),t.date,t.title.toLowerCase(),t.plannedMinutes].join("|")));
-  const fresh=candidates.filter(t=>!existingKeys.has([String(t.user),t.date,t.title.toLowerCase(),t.plannedMinutes].join("|")));
-  if(fresh.length)await Task.insertMany(fresh,{ordered:false});
-  res.json({received:rows.length,created:fresh.length,duplicates:candidates.length-fresh.length+(valid.length-candidates.length),invalid:issues.length,issues:issues.slice(0,100),message:`Imported ${fresh.length} task(s). Skipped ${candidates.length-fresh.length+(valid.length-candidates.length)} duplicate(s) and ${issues.length} invalid row(s).`});
-}));
+/** Escapes a CSV cell and neutralises spreadsheet formula injection. */
+export function csvCell(value) {
+  const raw = String(value ?? "");
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/** Key used to skip exact duplicate tasks both inside an upload and against the database. */
+export function importKey(item) {
+  return [
+    String(item.user),
+    item.date,
+    String(item.title || "").toLowerCase(),
+    item.plannedMinutes,
+    item.startTime || "",
+    item.endTime || "",
+    item.category || "",
+    item.project ? String(item.project) : ""
+  ].join("|");
+}
+
+r.get(
+  "/export.csv",
+  asyncHandler(async (req, res) => {
+    const { dateFrom, dateTo, userId } = req.query;
+    if (dateFrom && !isValidDate(dateFrom)) return res.status(400).json({ message: "dateFrom must use YYYY-MM-DD." });
+    if (dateTo && !isValidDate(dateTo)) return res.status(400).json({ message: "dateTo must use YYYY-MM-DD." });
+
+    const filter = {};
+    if (dateFrom || dateTo) {
+      filter.date = {};
+      if (dateFrom) filter.date.$gte = dateFrom;
+      if (dateTo) filter.date.$lte = dateTo;
+    }
+    if (userId) filter.user = userId;
+
+    const tasks = await Task.find(filter)
+      .populate("user", "name email department")
+      .populate("project", "projectNumber title")
+      .sort({ date: 1, createdAt: 1 })
+      .lean();
+
+    const lines = [
+      COLUMNS.join(","),
+      ...tasks.map((t) =>
+        [
+          t.date,
+          t.user?.name,
+          t.user?.email,
+          t.user?.department,
+          t.title,
+          t.plannedMinutes,
+          t.category,
+          t.startTime,
+          t.endTime,
+          t.withPeople,
+          t.status,
+          t.project?.projectNumber,
+          t.project?.title
+        ]
+          .map(csvCell)
+          .join(",")
+      )
+    ];
+
+    const filename = `DailyFlow_Export_${dateFrom || "all"}_to_${dateTo || "all"}.csv`;
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send("\uFEFF" + lines.join("\r\n"));
+  })
+);
+
+r.post(
+  "/import",
+  allow("admin"),
+  asyncHandler(async (req, res) => {
+    const rows = req.body?.records;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return res.status(400).json({ message: "Upload a CSV containing at least one task row." });
+    }
+    if (rows.length > MAX_IMPORT_ROWS) {
+      return res.status(400).json({ message: "Import is limited to 10,000 rows per batch." });
+    }
+
+    const [users, projects] = await Promise.all([
+      User.find({}).select("name email department active").lean(),
+      Project.find({}).select("projectNumber title").lean()
+    ]);
+
+    const byEmail = new Map(users.map((u) => [u.email.toLowerCase(), u]));
+    const byName = new Map(users.map((u) => [u.name.trim().toLowerCase(), u]));
+    const projectByKey = new Map(
+      projects.flatMap((p) => [
+        [String(p.projectNumber || "").toLowerCase(), p],
+        [String(p.title || "").toLowerCase(), p]
+      ])
+    );
+
+    const valid = [];
+    const issues = [];
+
+    rows.forEach((row, i) => {
+      const line = i + 2; // +1 for header row, +1 for 1-based counting
+      const date = String(row.date || "").trim();
+      const title = String(row.title || row.task || row.taskDetail || "").trim();
+      const mins = Number(row.plannedMinutes ?? row.durationInMin ?? row.duration);
+      const email = String(row.employeeEmail || row.email || "").trim().toLowerCase();
+      const name = String(row.employeeName || row.employee || row.staff || row.name || "").trim().toLowerCase();
+      const owner = (email && byEmail.get(email)) || (!email && name && byName.get(name)) || (name && byName.get(name));
+
+      if (!isValidDate(date)) {
+        issues.push({ row: line, message: "Date must use YYYY-MM-DD." });
+        return;
+      }
+      if (!title) {
+        issues.push({ row: line, message: "Task description is missing." });
+        return;
+      }
+      if (!Number.isInteger(mins) || mins < 1 || mins > 1440) {
+        issues.push({ row: line, message: "Planned minutes must be a whole number from 1 to 1440." });
+        return;
+      }
+      if (!owner) {
+        const who = row.employeeEmail || row.employeeName || row.employee || "blank";
+        issues.push({ row: line, message: `Employee not found: ${who}. Create or correct the employee account first.` });
+        return;
+      }
+      if (!owner.active) {
+        issues.push({ row: line, message: `Employee account is inactive: ${owner.name}.` });
+        return;
+      }
+
+      const startTime = normalizeTime(row.startTime);
+      const endTime = normalizeTime(row.endTime);
+      if (startTime === null || endTime === null) {
+        issues.push({ row: line, message: "Times must use HH:MM or h:mm AM/PM format." });
+        return;
+      }
+
+      const projectKey = String(row.projectNumber || row.projectTitle || row.project || "").trim().toLowerCase();
+      const project = projectKey ? projectByKey.get(projectKey) || null : null;
+
+      valid.push({
+        user: owner._id,
+        date,
+        title: title.slice(0, 240),
+        plannedMinutes: mins,
+        category: String(row.category || "Assignment").trim() || "Assignment",
+        startTime,
+        endTime,
+        withPeople: String(row.withPeople || row.people || "").trim(),
+        status: TASK_STATUSES.includes(row.status) ? row.status : "Planned",
+        project: project ? project._id : null
+      });
+    });
+
+    // Skip duplicates repeated inside this upload.
+    const seen = new Set();
+    const candidates = [];
+    for (const item of valid) {
+      const key = importKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidates.push(item);
+    }
+
+    // Skip duplicates that already exist in the database.
+    const dates = [...new Set(candidates.map((x) => x.date))];
+    const ids = [...new Set(candidates.map((x) => String(x.user)))];
+    const existing = dates.length
+      ? await Task.find({ date: { $in: dates }, user: { $in: ids } })
+          .select("user date title plannedMinutes startTime endTime category project")
+          .lean()
+      : [];
+    const existingKeys = new Set(existing.map((t) => importKey({ ...t, user: String(t.user) })));
+    const fresh = candidates.filter((t) => !existingKeys.has(importKey(t)));
+
+    const batchId = crypto.randomUUID();
+    if (fresh.length) {
+      await Task.insertMany(
+        fresh.map((task) => ({ ...task, importBatch: batchId })),
+        { ordered: false }
+      );
+    }
+
+    const duplicates = valid.length - fresh.length;
+    logActivity("CSV imported", {
+      userId: String(req.user._id),
+      batchId: fresh.length ? batchId : null,
+      received: rows.length,
+      created: fresh.length,
+      duplicates,
+      invalid: issues.length
+    });
+
+    res.json({
+      batchId: fresh.length ? batchId : null,
+      received: rows.length,
+      created: fresh.length,
+      duplicates,
+      invalid: issues.length,
+      issues: issues.slice(0, 100),
+      message: `Imported ${fresh.length} task(s). Skipped ${duplicates} duplicate(s) and ${issues.length} invalid row(s).`
+    });
+  })
+);
+
+r.get(
+  "/import/batches",
+  asyncHandler(async (req, res) => {
+    const batches = await Task.aggregate([
+      { $match: { importBatch: { $ne: null } } },
+      {
+        $group: {
+          _id: "$importBatch",
+          count: { $sum: 1 },
+          createdAt: { $max: "$createdAt" },
+          dateFrom: { $min: "$date" },
+          dateTo: { $max: "$date" }
+        }
+      },
+      { $sort: { createdAt: -1 } },
+      { $limit: 15 }
+    ]);
+    res.json({
+      batches: batches.map((b) => ({
+        batchId: b._id,
+        count: b.count,
+        createdAt: b.createdAt,
+        dateFrom: b.dateFrom,
+        dateTo: b.dateTo
+      }))
+    });
+  })
+);
+
+r.delete(
+  "/import/batches/:batchId",
+  allow("admin"),
+  asyncHandler(async (req, res) => {
+    const batchId = String(req.params.batchId || "").trim();
+    if (!batchId) return res.status(400).json({ message: "Import batch id is required." });
+
+    const result = await Task.deleteMany({ importBatch: batchId });
+    logActivity("Import batch undone", {
+      userId: String(req.user._id),
+      batchId,
+      deleted: result.deletedCount
+    });
+    res.json({
+      deleted: result.deletedCount,
+      message: `Removed ${result.deletedCount} imported task(s).`
+    });
+  })
+);
+
 export default r;

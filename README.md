@@ -1,60 +1,305 @@
-# DailyFlow — React + JavaScript + Node.js + MongoDB
+# DailyFlow — Daily work planning (MERN)
 
-This is a new MERN-style foundation replacing the earlier Django/SQLite prototype. It retains the intended daily-planning workflow and the CEO-only PDF reporting direction.
+DailyFlow is a React + Vite frontend, Express API and MongoDB database for planning and reviewing daily work.
+Employees plan their day, administrators maintain any employee's sheet, and a CEO can generate an executive PDF brief.
 
 ## Requirements
-- Windows 10/11
+- Windows 10/11 (or any OS with Node.js)
 - Node.js LTS (includes npm)
 - MongoDB Community Server running locally, or a MongoDB connection string
 - Internet access for the first `npm install`
 
 ## First-time setup
-1. Install Node.js LTS and MongoDB Community Server.
-2. Extract this folder to a stable location, e.g. `D:\DailyFlow`.
-3. Double-click `setup.bat`.
-4. Edit `backend\.env`: set a long random `JWT_SECRET`, and change `ADMIN_PASSWORD`.
-5. Open a terminal in `backend` and run `npm run seed` once to create the initial admin account.
-6. Double-click `start.bat`.
+1. Install Node.js LTS and MongoDB Community Server, and make sure the MongoDB service is running.
+2. Open a terminal in this folder.
+3. Double-click `setup.bat` (installs backend and frontend packages and creates `backend\.env` if missing).
+4. Edit `backend\.env`: use a long random `JWT_SECRET` and a strong `ADMIN_PASSWORD` (8+ characters).
+5. Seed the initial admin account from the `backend` folder:
+   ```
+   cd backend
+   npm run seed
+   ```
+6. Start the app with `start.bat` (development) or `start-production.bat` (single-port production build).
 
-Open `http://localhost:5173`. The API runs on port 5000 and MongoDB defaults to `mongodb://127.0.0.1:27017/dailyflow`.
+> **PowerShell note:** if `npm` is blocked with "running scripts is disabled on this system", either run
+> `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser` once, or use `cmd /c "npm run dev"`.
+> `node server.js` must be run from the `backend` folder, not the project root.
 
-## Office network access
-The React dev server and API bind to all interfaces for LAN testing. Set `CLIENT_ORIGIN` in `backend/.env` to the actual frontend origin(s). Configure Windows Firewall for the required ports only on the private company network. For production, build the frontend (`cd frontend && npm run build`) and serve its `dist` folder through a proper web server/reverse proxy with HTTPS. Do not expose MongoDB (27017) to employee devices or the public internet.
+## Running the app
+### Development (hot reload)
+```
+start.bat
+```
+- Frontend: `http://localhost:5173` (Vite proxies `/api` to the backend, so it also works from LAN devices)
+- Backend API: `http://localhost:5000`
 
-## Current implementation
-- React + JavaScript interface
-- Express API + MongoDB/Mongoose
-- Login with hashed passwords and JWT sessions
+Or manually in two terminals:
+```
+# Terminal 1
+cd D:\Automation\DailyFlow\backend
+node server.js
+
+# Terminal 2
+cd D:\Automation\DailyFlow\frontend
+npm run dev
+```
+
+### Production (single port, recommended for hosting)
+```
+start-production.bat
+```
+This builds the frontend into `frontend\dist` and starts Express, which serves both the UI and `/api` on
+`http://localhost:5000`. Open `http://<server-ip>:5000` from any PC on the office network.
+
+> If the UI looks empty, check the date picker. The app opens on **today's date**; historical data in this
+> database covers **2026-09-28 to 2026-12-26** (e.g. `2026-12-26` has 51 tasks). Pick a date or use the arrows.
+
+## Hosting guide
+### Cloud hosting: Vercel (frontend) + Render (API) + MongoDB Atlas (database)
+Render does not offer a managed MongoDB, so the cloud setup is:
+
+```
+Browser → Vercel (React static build) → Render (Express API) → MongoDB Atlas (M0 free cluster)
+```
+
+Ready-made config files are included: `render.yaml` (Render Blueprint) and `frontend/vercel.json`.
+
+#### Step 1 — Create the MongoDB Atlas database and migrate your data
+1. Sign up at <https://www.mongodb.com/cloud/atlas> and create a free **M0** cluster.
+2. **Database Access** → add a database user (username + strong password). Avoid special characters in the
+   password, or URL-encode them in the connection string.
+3. **Network Access** → allow `0.0.0.0/0` (Render's outbound IPs are dynamic on the free plan; your database is
+   still protected by the user password). For stricter setups use Render's static outbound IPs on a paid plan.
+4. Copy the connection string, e.g.
+   `mongodb+srv://dailyflow_user:PASSWORD@cluster0.xxxxx.mongodb.net/dailyflow?retryWrites=true&w=majority`
+   — make sure the database name `/dailyflow` is in the path.
+5. Dump your local database and restore it into Atlas (MongoDB Database Tools are installed at
+   `D:\MongoDB\Tools\100\bin`):
+   ```powershell
+   & 'D:\MongoDB\Tools\100\bin\mongodump.exe' --db=dailyflow --archive='D:\backups\dailyflow.archive'
+   & 'D:\MongoDB\Tools\100\bin\mongorestore.exe' --uri="mongodb+srv://USER:PASSWORD@cluster0.xxxxx.mongodb.net/dailyflow" --archive='D:\backups\dailyflow.archive' --nsInclude="dailyflow.*" --drop
+   ```
+   Your 12 users and 3,582 tasks will appear in Atlas.
+
+#### Step 2 — Deploy the backend on Render
+1. Push this project to a GitHub repository (`.env` is git-ignored — never commit secrets).
+2. Go to <https://dashboard.render.com> → **New → Blueprint** → connect the repository. Render reads
+   `render.yaml` and creates the `dailyflow-api` web service (root dir `backend`, build `npm install`,
+   start `node server.js`, health check `/api/health`).
+   *(Manual alternative: New → Web Service → root directory `backend`, build `npm install`, start `node server.js`.)*
+3. Fill the environment variables Render asks for:
+   | Key | Value |
+   | --- | --- |
+   | `MONGODB_URI` | Your Atlas connection string (including `/dailyflow`) |
+   | `JWT_SECRET` | Auto-generated by the Blueprint (or a 32+ char random string) |
+   | `CLIENT_ORIGIN` | Your Vercel URL, e.g. `https://dailyflow.vercel.app` (set after Step 3; you can update it later) |
+   | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Used only when seeding the initial admin |
+   | `TRUST_PROXY` | `1` (already set in `render.yaml`, lets rate limiting see real IPs) |
+   | `TIME_ZONE`, `LOCK_HOUR`, `LOCK_MINUTE` | Already defaulted to `Asia/Kolkata`, `10`, `30` |
+4. Wait for the deploy, then open `https://<your-service>.onrender.com/api/health` — it should return
+   `{"ok":true,"service":"DailyFlow API"}`.
+5. Seed the admin account against Atlas (run once, on your PC with the Atlas URI):
+   ```powershell
+   cd D:\Automation\DailyFlow\backend
+   $env:MONGODB_URI = "mongodb+srv://USER:PASSWORD@cluster0.xxxxx.mongodb.net/dailyflow"
+   $env:ADMIN_EMAIL = "you@company.com"
+   $env:ADMIN_PASSWORD = "YourStrongPassword123!"
+   npm run seed
+   ```
+   (The seed is idempotent and does not overwrite an existing account's password.)
+
+#### Step 3 — Deploy the frontend on Vercel
+1. Go to <https://vercel.com/new> and import the same GitHub repository.
+2. Configure the project:
+   - **Root Directory:** `frontend`
+   - **Framework Preset:** Vite (auto-detected from `frontend/vercel.json`)
+   - **Build Command:** `npm run build` — **Output Directory:** `dist`
+3. Add an environment variable (Production and Preview):
+   - `VITE_API_URL` = `https://<your-service>.onrender.com/api`
+   > `VITE_API_URL` is baked in at build time. If you change it later, redeploy the frontend
+   > (Deployments → … → Redeploy).
+4. Click **Deploy**. Your app is live at `https://<your-app>.vercel.app`.
+
+#### Step 4 — Connect the two
+1. Copy your Vercel production URL.
+2. In Render → `dailyflow-api` → **Environment**, set
+   `CLIENT_ORIGIN=https://<your-app>.vercel.app` (comma-separate additional origins such as preview URLs:
+   `https://<your-app>.vercel.app,https://<your-app>-git-main-<team>.vercel.app`). Save — Render redeploys.
+3. Open the Vercel URL and sign in. If login fails with a CORS/network error, double-check `CLIENT_ORIGIN`
+   has no trailing slash and matches the exact Vercel domain.
+
+#### Free-tier behaviour notes
+- Render free web services spin down after ~15 minutes of inactivity and take ~50 seconds to wake on the next
+  request. The first login after a quiet period may look slow; the UI shows a clear error if the API is unreachable.
+  A free uptime monitor pinging `https://<your-service>.onrender.com/api/health` every 10–14 minutes keeps it warm.
+- Lock enforcement is time-based and evaluated on every request, so past/today rules still apply correctly even
+  if the Render process slept through 10:30 IST; the background scheduler simply records the lock row once awake.
+- Vercel serves the static frontend with no cold start.
+- After deploying, confirm the database is seeded and the admin password is not the example value.
+
+### 1. Office LAN hosting (Windows, quickest)
+1. Build once: `cd frontend && npm run build` (or just use `start-production.bat`).
+2. Start the API: `cd backend && node server.js` — it binds `0.0.0.0:5000` and serves `frontend/dist` when present.
+3. Allow inbound TCP 5000 on the private network (run PowerShell **as Administrator**):
+   ```powershell
+   New-NetFirewallRule -DisplayName "DailyFlow" -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow -Profile Private
+   ```
+4. Other devices open `http://<server-ip>:5000` (find the IP with `ipconfig`).
+5. Keep the server running with **NSSM** (Windows service), **PM2** (`pm2 start server.js --name dailyflow` and
+   `pm2 save`), or Task Scheduler ("At startup", run `node server.js` in `backend`).
+
+Keep MongoDB on `127.0.0.1:27017`. Do **not** open port 27017 to employee devices or the internet.
+
+### 2. HTTPS with a reverse proxy (recommended)
+Put Caddy, NGINX or IIS in front of `http://127.0.0.1:5000` and terminate TLS there.
+For a public domain with Caddy:
+```
+dailyflow.example.com {
+    reverse_proxy 127.0.0.1:5000
+}
+```
+NGINX equivalent:
+```nginx
+server {
+    listen 443 ssl;
+    server_name dailyflow.example.com;
+    ssl_certificate     C:\certs\dailyflow.crt;
+    ssl_certificate_key C:\certs\dailyflow.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:5000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+When behind a proxy, set `TRUST_PROXY=1` in `backend/.env` so rate limiting sees real client IPs.
+
+### 3. Environment variables (`backend/.env`)
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | API port (default `5000`) |
+| `MONGODB_URI` | MongoDB connection string (default `mongodb://127.0.0.1:27017/dailyflow`) |
+| `JWT_SECRET` | Long random signing secret for login tokens |
+| `CLIENT_ORIGIN` | Comma-separated allowed frontend origins. Only needed if the frontend is hosted on a different origin/port than the API (e.g. Vite dev server accessed directly). |
+| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Used only by `npm run seed` |
+| `TIME_ZONE`, `LOCK_HOUR`, `LOCK_MINUTE` | Office time zone and daily auto-lock cut-off (default `Asia/Kolkata`, `10:30`) |
+| `TRUST_PROXY` | Set to `1` behind a reverse proxy |
+
+### 4. Backups
+```powershell
+& 'D:\MongoDB\Server\9.0\bin\mongodump.exe' --db dailyflow --archive='D:\backups\dailyflow-2026-12-29.archive'
+```
+Restore with `mongorestore --archive=... --drop`.
+
+## Temporarily editing data
+### From the UI (safest)
+1. Sign in as **admin**.
+2. Open **Sheet dashboard**.
+3. Choose the **date** in the top bar and the **employee** in the Employee sheet selector.
+4. If the date is locked, click **Unlock date**. Past dates are locked by default; future dates are open;
+   today locks automatically at 10:30 IST. A manual unlock overrides the time rule until you lock it again.
+5. Add, edit or delete tasks for that employee. Changes are saved immediately and logged in the server console (`[AUDIT]`).
+6. Use **Lock date** when finished to prevent further employee edits.
+
+Other admin capabilities:
+- **Employees**: create/edit accounts, set roles/departments, reset passwords, activate/deactivate users.
+  The last active admin cannot be demoted or deactivated.
+- **Sheet dashboard → Historical data**: import CSV, undo an import batch, export CSV by date range/employee.
+- **Projects**: admins can create projects and assign people.
+
+> For a quick revert of a bulk change, take a backup before large edits (see Backups above).
+
+### With mongosh (database shell)
+`mongosh` is installed at `D:\MongoDB\Server\9.0\bin\mongosh.exe`.
+```javascript
+use dailyflow
+
+// Find tasks for one day
+db.tasks.find({ date: "2026-12-26" }).limit(5).pretty()
+
+// Move all tasks of one employee to another date
+db.tasks.updateMany(
+  { user: ObjectId("<employeeId>"), date: "2026-12-26" },
+  { $set: { date: "2026-12-27" } }
+)
+
+// Unlock a date for editing
+db.sheetlocks.updateOne(
+  { date: "2026-12-26" },
+  { $set: { locked: false, manualOverride: true, reason: "Temporary admin edit" } },
+  { upsert: true }
+)
+
+// Re-lock it afterwards
+db.sheetlocks.updateOne(
+  { date: "2026-12-26" },
+  { $set: { locked: true, manualOverride: true, reason: "Locked by administrator" } }
+)
+
+// Delete a specific task (double-check the filter first!)
+db.tasks.deleteOne({ _id: ObjectId("<taskId>") })
+```
+Always run a `find` with the same filter before an `updateMany`/`deleteMany`.
+You can also browse and edit documents visually with **MongoDB Compass** (`mongodb://127.0.0.1:27017`) on the
+`dailyflow` database.
+
+### Reset a password or promote a user
+```powershell
+cd D:\Automation\DailyFlow\backend
+node resetPassword.js user@example.com    # prompts for the new password without echoing it
+```
+Or promote via mongosh: `db.users.updateOne({ email: "user@example.com" }, { $set: { role: "admin" } })`.
+
+## Features
+- Modern, responsive UI with light/dark themes, date navigation, KPI cards and progress overview
+- Login with bcrypt-hashed passwords, 12-hour JWT sessions and login rate limiting
 - Roles: employee, manager, admin, CEO
-- Daily task entry with custom text and common task suggestions
-- Planned minutes, optional start/end, category, people and project
-- Employee task listing, adding, editing and deletion
-- Admin employee management (create/edit/deactivate accounts, roles and departments)
-- Admin daily sheet dashboard with date/employee filters and manual lock/unlock controls
-- Explicit manual unlock overrides the 10:30 AM automatic lock for that date
-- 10:30 AM Asia/Kolkata auto-lock check and admin lock/unlock API
-- Lightweight project directory
-- CEO-role-only PDF report endpoint (`/api/reports/ceo.pdf`)
-- API health endpoint (`/api/health`)
+- Daily task entry with suggestions, categories, planned minutes, optional start/end time, people, project and status
+- Employees see and edit only their own tasks; admins can maintain any employee's sheet
+- Lock rules: past dates locked, future dates open, today auto-locks at 10:30 IST; admin manual lock/unlock overrides
+- Admin employee management, project directory, CSV import/export with duplicate detection and batch undo
+- CEO-only PDF executive brief (`/api/reports/ceo.pdf`) with corrected participation and category math
+- Structured `[AUDIT]` logging for requests and key actions
+- Unit tests via `node --test`
 
-## Important limitations / next build steps
-This is a working foundation, not the complete production system. Custom manager access grants, action register, weekly/monthly AI insights, CEO email delivery, report history, robust audit logs, leave calendars, and production deployment hardening remain to be implemented. The 10:30 lock is enforced by the API as well as a server scheduler; server clock/time-zone configuration should be verified before live use. The CEO report is a factual planning summary and does not fabricate AI insights. Email delivery is not included yet.
-
-## Initial admin
-Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `backend/.env`, then run `npm run seed` from the backend folder. The seed is idempotent and does not overwrite an existing account's password. Change the password through a secure account-management flow before wider rollout; password reset UI is not yet included.
-
-## Useful commands
-- Backend: `cd backend && npm run dev`
-- Frontend: `cd frontend && npm run dev`
-- Frontend production build: `cd frontend && npm run build`
-- Initial admin: `cd backend && npm run seed`
-\n## Admin testing workflow\n1. Sign in with an admin account.\n2. Open Employee management and create demo employee accounts.\n3. Open Sheet dashboard, choose a date and one employee, then unlock the sheet.\n4. Add, edit or delete tasks for that selected employee. Manual unlock remains in effect for that date until an admin locks it again; the scheduler will not re-lock a manually overridden date.\n
-## Historical data import and export
-- Admins can use **Sheet dashboard → Historical data · Import & export**.
-- Import a CSV with required columns `date`, `employeeName` (or `employeeEmail`), `title`, and `plannedMinutes`. Dates must be `YYYY-MM-DD`; minutes must be whole numbers from 1 to 1440.
-- Optional columns: `department`, `category`, `startTime`, `endTime`, `withPeople`, `status`, `projectNumber`, `projectTitle`.
-- Employee records must already exist in Employee management. The importer matches by email when provided, otherwise by employee name. Inactive accounts are rejected.
-- Import previews the selected file, skips exact duplicate tasks, and reports invalid rows. Imported historical tasks are inserted even if their planning dates are locked.
-- Export supports the full history or a date range, and follows the selected employee filter when one is selected. CSV includes employee, department, date, task, planned minutes, category, time, status and project details.
-- The import API accepts up to 10,000 records per batch. Back up MongoDB before a large historical import.
+## CSV import / export
+- Import: **Sheet dashboard → Historical data**. Required columns: `date`, `employeeName` (or `employeeEmail`),
+  `title`, `plannedMinutes`. Optional: `department`, `category`, `startTime`, `endTime`, `withPeople`, `status`,
+  `projectNumber`, `projectTitle`. Up to 10,000 rows per batch.
+- Dates must be `YYYY-MM-DD`; minutes must be whole numbers 1–1440; employees must already exist and be active.
+- Duplicate rows (same employee, date, title, minutes, times, category and project) are skipped, both inside the
+  upload and against the database. Invalid rows are reported with row numbers.
+- Each import is tagged with a batch id. **Recent imports** lists batches and lets an admin **Undo** one, removing
+  only the tasks created by that batch.
+- Export supports the full history or a date range and follows the selected employee filter.
 - A sample file is included as `DailyFlow_Import_Template.csv`.
+
+## Tests
+```
+cd backend
+npm test
+```
+Unit tests cover date validation, minutes validation, lock rules, CSV escaping and import dedup keys.
+
+## API overview
+| Method & path | Access | Purpose |
+| --- | --- | --- |
+| `POST /api/auth/login`, `GET /api/auth/me` | public / signed-in | Session |
+| `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/:id` | signed-in | Task listing and CRUD (scoped by role) |
+| `POST /api/tasks/lock/:date`, `POST /api/tasks/unlock/:date` | admin | Manual sheet lock override |
+| `GET /api/users`, `POST /api/users`, `PATCH /api/users/:id` | admin | Employee accounts |
+| `GET/POST /api/projects`, `PATCH /api/projects/:id` | signed-in / admin | Project directory |
+| `GET /api/reports/ceo.pdf?date=YYYY-MM-DD` | CEO | Executive PDF brief |
+| `GET /api/data/export.csv` | admin, CEO | CSV export |
+| `POST /api/data/import` | admin | CSV import with dedup and batch id |
+| `GET /api/data/import/batches`, `DELETE /api/data/import/batches/:batchId` | admin | Recent import batches / undo |
+| `GET /api/health` | public | Health check |
+
+## Important notes / next steps
+- Planned minutes are self-reported plans, not verified actual time or a productivity measure.
+- The CEO brief is factual and does not fabricate AI insights.
+- Email delivery, leave calendars, custom manager scopes, persisted audit-log collections and report history
+  remain future enhancements. `logActivity` in `backend/src/middleware/audit.js` is the place to swap in a DB sink.
+- Never commit `backend/.env`; change the seeded admin password before wider rollout.

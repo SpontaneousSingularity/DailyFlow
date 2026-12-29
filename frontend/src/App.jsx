@@ -1,40 +1,1647 @@
-import React,{useEffect,useState}from"react";
-import{api,getToken}from"./api";
-import{CalendarDays,ClipboardList,LockKeyhole,LogOut,Plus,Trash2,Clock3,FolderKanban,Download,Users,LayoutDashboard,Unlock,Edit3,UserPlus,RefreshCw}from"lucide-react";
-const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata"}).format(new Date());
-const cats=["Assignment","Routine","External Meeting","Internal Meeting","Learning","Other"];
-const blank={title:"",category:"Assignment",plannedMinutes:30,startTime:"",endTime:"",withPeople:"",project:""};
-function parseCSV(text){const rows=[];let row=[],cell="",quoted=false;for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){cell+='"';i++;}else if(c==='"')quoted=false;else cell+=c;}else if(c==='"')quoted=true;else if(c===','){row.push(cell);cell="";}else if(c==='\n'){row.push(cell.replace(/\r$/, ""));if(row.some(x=>x.trim()))rows.push(row);row=[];cell="";}else cell+=c;}row.push(cell.replace(/\r$/, ""));if(row.some(x=>x.trim()))rows.push(row);if(rows.length<2)return [];const headers=rows[0].map(x=>x.trim().replace(/^\uFEFF/,""));return rows.slice(1).map(r=>Object.fromEntries(headers.map((h,i)=>[h,(r[i]||"").trim()])));}
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  BarChart3,
+  CalendarDays,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  Clock3,
+  Download,
+  Edit3,
+  Eye,
+  EyeOff,
+  FileText,
+  FolderKanban,
+  KeyRound,
+  Layers,
+  ListChecks,
+  Loader2,
+  LockKeyhole,
+  LogOut,
+  Mail,
+  Moon,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Target,
+  Timer,
+  Trash2,
+  Undo2,
+  Unlock,
+  Upload,
+  UserPlus,
+  Users,
+  X
+} from "lucide-react";
+import { api, getToken, setAuthToken } from "./api";
 
-export default function App(){
- const[token,setToken]=useState(getToken()),[user,setUser]=useState(null),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[tasks,setTasks]=useState([]),[locked,setLocked]=useState(false),[projects,setProjects]=useState([]),[users,setUsers]=useState([]),[tab,setTab]=useState("plan"),[error,setError]=useState(""),[date,setDate]=useState(today()),[filterUser,setFilterUser]=useState(""),[form,setForm]=useState(blank),[editing,setEditing]=useState(null),[employee,setEmployee]=useState({name:"",email:"",password:"DemoPass123",role:"employee",department:""}),[editEmployee,setEditEmployee]=useState(null),[showEmployeeForm,setShowEmployeeForm]=useState(false),[importRows,setImportRows]=useState([]),[importName,setImportName]=useState(""),[importResult,setImportResult]=useState(null),[exportFrom,setExportFrom]=useState(""),[exportTo,setExportTo]=useState("");
- const admin=user?.role==="admin";
- async function load(){try{const qs=new URLSearchParams({date});if(admin&&filterUser)qs.set("userId",filterUser);const [me,plan,pr]=await Promise.all([api("/auth/me"),api(`/tasks?${qs}`),api("/projects")]);setUser(me.user);setTasks(plan.tasks);setLocked(plan.locked);setProjects(pr.projects);if(me.user.role==="admin"){const u=await api("/users");setUsers(u.users)}}catch(e){setError(e.message)}}
- useEffect(()=>{if(token)load()},[token,date,filterUser]);
- function logout(){localStorage.removeItem("dailyflow_token");setToken(null);setUser(null)}
- async function login(e){e.preventDefault();setError("");try{const x=await api("/auth/login",{method:"POST",body:JSON.stringify({email,password})});localStorage.setItem("dailyflow_token",x.token);setToken(x.token)}catch(e){setError(e.message)}}
- async function saveTask(e){e.preventDefault();setError("");try{if(admin&&!filterUser)throw new Error("Select one employee in the Employee sheet filter before adding or editing a task.");const body={...form,plannedMinutes:Number(form.plannedMinutes),date,...(admin?{userId:filterUser}:{})};if(editing)await api(`/tasks/${editing}`,{method:"PATCH",body:JSON.stringify(body)});else await api("/tasks",{method:"POST",body:JSON.stringify(body)});setForm(blank);setEditing(null);await load()}catch(e){setError(e.message)}}
- async function removeTask(id){if(!confirm("Delete this task?"))return;try{await api(`/tasks/${id}`,{method:"DELETE"});await load()}catch(e){setError(e.message)}}
- async function lockAction(action){try{await api(`/tasks/${action}/${date}`,{method:"POST"});await load()}catch(e){setError(e.message)}}
- async function saveEmployee(e){e.preventDefault();try{if(editEmployee){const body={...employee};if(!body.password)delete body.password;await api(`/users/${editEmployee}`,{method:"PATCH",body:JSON.stringify(body)})}else await api("/users",{method:"POST",body:JSON.stringify(employee)});setEmployee({name:"",email:"",password:"DemoPass123",role:"employee",department:""});setEditEmployee(null);setShowEmployeeForm(false);await load()}catch(e){setError(e.message)}}
- async function toggleActive(u){try{await api(`/users/${u._id}`,{method:"PATCH",body:JSON.stringify({active:!u.active})});await load()}catch(e){setError(e.message)}}
- async function ceoReport(){try{const blob=await api("/reports/ceo.pdf");const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=`DailyFlow_CEO_Executive_Brief_${date}.pdf`;a.click();URL.revokeObjectURL(url)}catch(e){setError(e.message)}}
- async function exportData(){try{const q=new URLSearchParams();if(exportFrom)q.set("dateFrom",exportFrom);if(exportTo)q.set("dateTo",exportTo);if(filterUser)q.set("userId",filterUser);const blob=await api(`/data/export.csv?${q}`);const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=`DailyFlow_Export_${exportFrom||"all"}_to_${exportTo||"all"}.csv`;a.click();URL.revokeObjectURL(url)}catch(e){setError(e.message)}}
- async function chooseImport(e){const file=e.target.files?.[0];setImportResult(null);if(!file)return;try{const text=await file.text();const rows=parseCSV(text);if(!rows.length)throw new Error("No task rows found. Please choose a CSV with a header row.");setImportRows(rows);setImportName(file.name)}catch(err){setImportRows([]);setImportName("");setError(err.message)}}
- async function runImport(){if(!importRows.length)return;if(!confirm(`Import ${importRows.length} historical rows? Existing duplicate tasks will be skipped. This cannot be automatically undone.`))return;try{const result=await api("/data/import",{method:"POST",body:JSON.stringify({records:importRows})});setImportResult(result);await load()}catch(e){setError(e.message)}}
- function startEdit(t){setEditing(t._id);setForm({title:t.title,category:t.category||"Assignment",plannedMinutes:t.plannedMinutes,startTime:t.startTime||"",endTime:t.endTime||"",withPeople:t.withPeople||"",project:t.project?._id||""});window.scrollTo({top:0,behavior:"smooth"})}
- if(!token)return <main className="login-wrap"><form className="login-card" onSubmit={login}><div className="brand-mark">D</div><p className="eyebrow">WORK PLANNING, SIMPLIFIED</p><h1>Welcome to DailyFlow</h1><p className="muted">Sign in to plan and coordinate your day.</p>{error&&<div className="error">{error}</div>}<label>Work email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button className="primary full">Sign in</button></form></main>;
- const nav=(id,label,Icon)=><button className={tab===id?"nav active":"nav"} onClick={()=>setTab(id)}><Icon size={18}/>{label}</button>;
- return <div className="shell"><aside className="sidebar"><div className="brand"><span className="brand-mark small">D</span><span>DailyFlow</span></div><div className="nav-label">WORKSPACE</div>{nav("plan","My daily plan",ClipboardList)}{nav("projects","Projects",FolderKanban)}{admin&&<><div className="nav-label">ADMINISTRATION</div>{nav("sheet","Sheet dashboard",LayoutDashboard)}{nav("employees","Employee management",Users)}</>}{["admin","ceo"].includes(user?.role)&&nav("overview","Management overview",LayoutDashboard)}{user?.role==="ceo"&&<button className="nav" onClick={ceoReport}><Download size={18}/> CEO PDF brief</button>}<div className="sidebar-bottom"><div className="avatar">{user?.name?.[0]?.toUpperCase()}</div><div className="user-meta"><b>{user?.name}</b><small>{user?.role} · {user?.department||"Company"}</small></div><button className="icon-btn" title="Sign out" onClick={logout}><LogOut size={17}/></button></div></aside>
- <main className="content"><header className="topbar"><div><p className="eyebrow">DAILY WORKSPACE</p><h1>{{plan:"My daily plan",projects:"Project directory",sheet:"Sheet dashboard",employees:"Employee management",overview:"Management overview"}[tab]}</h1></div><div className="date-pill"><CalendarDays size={17}/><input type="date" value={date} onChange={e=>setDate(e.target.value)}/></div></header>
- {error&&<div className="error">{error}<button onClick={()=>setError("")}>Dismiss</button></div>}
- {(tab==="plan"||tab==="sheet")&&<><section className="welcome-row"><div><h2>{tab==="sheet"?"Daily sheet control":"Plan your day"}</h2><p className="muted">{tab==="sheet"?"Review and maintain any employee's planning sheet.":"Add the work you intend to focus on."}</p></div><div className={locked?"lock-pill":"open-pill"}>{locked?<LockKeyhole size={15}/>:<Clock3 size={15}/>} {locked?"Sheet locked":"Editing open"}</div></section>
- {admin&&<section className="panel control-row"><label>Employee sheet<select value={filterUser} onChange={e=>setFilterUser(e.target.value)}><option value="">All employees</option>{users.map(u=><option value={u._id}>{u.name} · {u.department||"No department"}</option>)}</select></label><div className="button-row"><button className="secondary" onClick={()=>lockAction("unlock")}><Unlock size={15}/> Unlock selected date</button><button className="secondary warning" onClick={()=>lockAction("lock")}><LockKeyhole size={15}/> Lock selected date</button><button className="secondary" onClick={load}><RefreshCw size={15}/> Refresh</button></div></section>}
- {admin&&<section className="panel data-tools"><div className="panel-head"><div><h3><Download size={18}/> Historical data · Import & export</h3><p>Move planning records in and out of DailyFlow using a CSV file.</p></div></div><div className="data-tool-grid"><div><h4>Import historical tasks</h4><p className="muted">CSV columns: date, employeeName or employeeEmail, title, plannedMinutes. Optional: department, category, startTime, endTime, withPeople, status, projectNumber.</p><label className="file-picker">Choose CSV file<input type="file" accept=".csv,text/csv" onChange={chooseImport}/></label>{importName&&<p className="file-note">{importName} · {importRows.length} row(s) ready for preview</p>}{importRows.length>0&&<><div className="preview-note">Preview: {importRows.slice(0,3).map(x=>`${x.employeeName||x.employeeEmail||"Unknown"} — ${x.date} — ${x.title||x.task||"Untitled"}`).join(" | ")}{importRows.length>3?` · +${importRows.length-3} more`:""}</div><button className="primary" onClick={runImport}>Import {importRows.length} rows</button></>}{importResult&&<div className="import-result"><b>{importResult.message}</b><small>Created: {importResult.created} · Duplicates: {importResult.duplicates} · Invalid: {importResult.invalid}</small>{importResult.issues?.length>0&&<details><summary>View import issues</summary>{importResult.issues.slice(0,20).map(x=><p>Row {x.row}: {x.message}</p>)}</details>}</div>}</div><div><h4>Export planning records</h4><p className="muted">Export all employees or the selected employee. Leave dates blank to export the full history.</p><label>From date<input type="date" value={exportFrom} onChange={e=>setExportFrom(e.target.value)}/></label><label>To date<input type="date" value={exportTo} onChange={e=>setExportTo(e.target.value)}/></label><button className="secondary export-button" onClick={exportData}><Download size={15}/> Export CSV</button></div></div></section>}
- <section className="panel"><div className="panel-head"><div><h3><Plus size={18}/>{editing?"Edit task":"Add a task"}</h3><p>{admin?"Admin can enter or correct planning data for the selected employee.":"Use a suggested task or enter your own."}</p></div></div><form className="task-form" onSubmit={saveTask}><label className="wide">Task detail<input list="task-suggestions" placeholder="What are you working on?" value={form.title} onChange={e=>setForm({...form,title:e.target.value})} required/><datalist id="task-suggestions">{["Documentation, mail and miscellaneous","Reviewing and coordinating work","Client communication and follow-up","Preparing reports","Internal meeting","External meeting","Project assignment","Learning and development"].map(x=><option key={x} value={x}/>)}</datalist></label><label>Category<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{cats.map(x=><option key={x}>{x}</option>)}</select></label><label>Planned minutes<input type="number" min="1" max="1440" value={form.plannedMinutes} onChange={e=>setForm({...form,plannedMinutes:e.target.value})} required/></label><label>Start time <span className="optional">optional</span><input type="time" value={form.startTime} onChange={e=>setForm({...form,startTime:e.target.value})}/></label><label>End time <span className="optional">optional</span><input type="time" value={form.endTime} onChange={e=>setForm({...form,endTime:e.target.value})}/></label><label>Working with <span className="optional">optional</span><input placeholder="People / team" value={form.withPeople} onChange={e=>setForm({...form,withPeople:e.target.value})}/></label><label>Project <span className="optional">optional</span><select value={form.project} onChange={e=>setForm({...form,project:e.target.value})}><option value="">No project</option>{projects.map(p=><option value={p._id}>{p.projectNumber} · {p.title}</option>)}</select></label><div className="form-actions"><button className="primary"><Plus size={16}/>{editing?"Save changes":"Add task"}</button>{editing&&<button type="button" className="secondary" onClick={()=>{setEditing(null);setForm(blank)}}>Cancel edit</button>}</div></form></section>
- <section className="panel"><div className="panel-head"><div><h3>{filterUser?"Selected employee's tasks":"Daily tasks"} <span className="count">{tasks.length}</span></h3><p>{date} · {tasks.reduce((s,t)=>s+t.plannedMinutes,0)} planned minutes</p></div><div className="total-time">{(tasks.reduce((s,t)=>s+t.plannedMinutes,0)/60).toFixed(1)} <small>planned hrs</small></div></div>{tasks.length===0?<div className="empty">No tasks for this selection. Add the first task above.</div>:<div className="task-list">{tasks.map(t=><div className="task-row" key={t._id}><div className="task-dot"/><div className="task-main"><b>{t.title}</b><small>{t.user?.name?`${t.user.name} · `:""}{t.category}{t.withPeople?` · With ${t.withPeople}`:""}{t.project?` · ${t.project.projectNumber}`:""}</small></div><div className="task-duration">{t.plannedMinutes} min</div><button className="icon-btn" title="Edit task" onClick={()=>startEdit(t)}><Edit3 size={16}/></button><button className="icon-btn danger" onClick={()=>removeTask(t._id)} title="Delete task"><Trash2 size={16}/></button></div>)}</div>}</section></>}
- {tab==="employees"&&admin&&<><section className="panel"><div className="panel-head"><div><h3><Users size={18}/> Employees and accounts <span className="count">{users.length}</span></h3><p>Create test accounts, assign roles and departments, and enable or disable access.</p></div><button className="primary" onClick={()=>{setEmployee({name:"",email:"",password:"DemoPass123",role:"employee",department:""});setEditEmployee(null);setShowEmployeeForm(!showEmployeeForm)}}><UserPlus size={16}/> Add employee</button></div>{showEmployeeForm&&<form className="task-form employee-form" onSubmit={saveEmployee}><label>Name<input required value={employee.name} onChange={e=>setEmployee({...employee,name:e.target.value})}/></label><label>Email<input type="email" required value={employee.email} onChange={e=>setEmployee({...employee,email:e.target.value})}/></label><label>{editEmployee?"New password (optional)":"Initial password"}<input type="text" minLength="8" required={!editEmployee} value={employee.password} onChange={e=>setEmployee({...employee,password:e.target.value})}/></label><label>Department<input value={employee.department} onChange={e=>setEmployee({...employee,department:e.target.value})} placeholder="e.g. Design"/></label><label>Role<select value={employee.role} onChange={e=>setEmployee({...employee,role:e.target.value})}>{["employee","manager","admin","ceo"].map(x=><option value={x}>{x}</option>)}</select></label><div className="form-actions"><button className="primary">{editEmployee?"Update account":"Create account"}</button><button type="button" className="secondary" onClick={()=>setShowEmployeeForm(false)}>Cancel</button></div></form>}</section><section className="panel"><div className="employee-table">{users.map(u=><div className="employee-row" key={u._id}><div className="avatar">{u.name?.[0]?.toUpperCase()}</div><div className="employee-info"><b>{u.name}</b><small>{u.email} · {u.department||"No department"} · {u.role}</small></div><span className={u.active?"active-tag":"inactive-tag"}>{u.active?"Active":"Inactive"}</span><button className="secondary compact" onClick={()=>{setEmployee({name:u.name,email:u.email,password:"",role:u.role,department:u.department||""});setEditEmployee(u._id);setShowEmployeeForm(true);window.scrollTo({top:0,behavior:"smooth"})}}><Edit3 size={14}/> Edit</button><button className="secondary compact" onClick={()=>toggleActive(u)}>{u.active?"Deactivate":"Activate"}</button></div>)}</div></section></>}
- {tab==="projects"&&<section className="panel"><div className="panel-head"><div><h3><FolderKanban size={18}/> Project directory</h3><p>Project number, title and associated people only.</p></div></div>{projects.length?projects.map(p=><div className="project-row"><b>{p.projectNumber}</b><span>{p.title}</span><small>{p.people?.map(x=>x.name).join(", ")||"No members assigned"}</small></div>):<div className="empty">No projects have been added.</div>}</section>}
- {tab==="overview"&&<section className="panel"><h3><Users size={18}/> Management workspace</h3><p className="muted">Management analytics and evidence-backed AI insights will appear here as the next modules are connected.</p><button className="primary" onClick={ceoReport}><Download size={16}/> Generate CEO Executive Brief PDF</button></section>}
- </main></div>;
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+
+function initialDate() {
+  const fromUrl = new URLSearchParams(window.location.search).get("date");
+  return fromUrl && /^\d{4}-\d{2}-\d{2}$/.test(fromUrl) ? fromUrl : today();
+}
+
+const CATEGORIES = ["Assignment", "Routine", "External Meeting", "Internal Meeting", "Learning", "Other"];
+const STATUSES = ["Planned", "In Progress", "Completed", "Not Completed"];
+
+const newTask = () => ({
+  title: "",
+  category: "Assignment",
+  plannedMinutes: 30,
+  startTime: "",
+  endTime: "",
+  withPeople: "",
+  project: "",
+  status: "Planned"
+});
+const blankEmployee = { name: "", email: "", password: "DemoPass123", role: "employee", department: "" };
+const blankProject = { projectNumber: "", title: "", people: [] };
+
+const SUGGESTIONS = [
+  "Documentation, mail and miscellaneous",
+  "Reviewing and coordinating work",
+  "Client communication and follow-up",
+  "Preparing reports",
+  "Internal meeting",
+  "External meeting",
+  "Project assignment",
+  "Learning and development"
+];
+
+const TAB_META = {
+  plan: { title: "Daily plan", subtitle: "Plan and review your work for the selected day." },
+  sheet: { title: "Sheet dashboard", subtitle: "Review and maintain any employee's planning sheet." },
+  employees: { title: "Employee management", subtitle: "Create accounts, assign roles and manage access." },
+  projects: { title: "Project directory", subtitle: "Project numbers, titles and the people involved." },
+  overview: { title: "Management overview", subtitle: "A quick factual snapshot of planned work for the selected day." }
+};
+
+function newDate(date, days) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function formatLongDate(value) {
+  try {
+    return new Intl.DateTimeFormat("en-IN", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC"
+    }).format(new Date(`${value}T00:00:00Z`));
+  } catch {
+    return value;
+  }
+}
+
+function statusClass(status) {
+  return String(status || "Planned").toLowerCase().replace(/\s+/g, "-");
+}
+
+/** Converts stored times like "09:10 am" or "09:10" to the HTML time input value "09:10". */
+function toTimeInput(value) {
+  const s = String(value || "").trim();
+  if (!s) return "";
+  const twelve = s.match(/^(\d{1,2}):(\d{2})\s*([ap])\.?m\.?$/i);
+  if (twelve) {
+    let hour = Number(twelve[1]);
+    const minute = twelve[2];
+    if (hour < 1 || hour > 12) return "";
+    if (hour === 12) hour = 0;
+    if (twelve[3].toLowerCase() === "p") hour += 12;
+    return `${String(hour).padStart(2, "0")}:${minute}`;
+  }
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : "";
+}
+
+function parseCSV(text) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (c === "\n") {
+      row.push(cell.replace(/\r$/, ""));
+      if (row.some((x) => x.trim())) rows.push(row);
+      row = [];
+      cell = "";
+    } else cell += c;
+  }
+  row.push(cell.replace(/\r$/, ""));
+  if (row.some((x) => x.trim())) rows.push(row);
+  if (rows.length < 2) return [];
+  const headers = rows[0].map((x) => x.trim().replace(/^\uFEFF/, ""));
+  return rows.slice(1).map((r) => Object.fromEntries(headers.map((h, i) => [h, (r[i] || "").trim()])));
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export default function App() {
+  const [token, setToken] = useState(getToken());
+  const [user, setUser] = useState(null);
+  const [booting, setBooting] = useState(!!getToken());
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const [theme, setTheme] = useState(() => localStorage.getItem("dailyflow_theme") || "light");
+  const [tab, setTab] = useState("plan");
+  const [date, setDate] = useState(initialDate);
+  const [tasks, setTasks] = useState([]);
+  const [locked, setLocked] = useState(false);
+  const [lockInfo, setLockInfo] = useState(null);
+  const [projects, setProjects] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [batches, setBatches] = useState([]);
+  const [filterUser, setFilterUser] = useState("");
+  const [flash, setFlash] = useState(null);
+
+  const [form, setForm] = useState(newTask());
+  const [editing, setEditing] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const [employee, setEmployee] = useState({ ...blankEmployee });
+  const [editEmployee, setEditEmployee] = useState(null);
+  const [showEmployeeForm, setShowEmployeeForm] = useState(false);
+  const [empSearch, setEmpSearch] = useState("");
+
+  const [projectForm, setProjectForm] = useState({ ...blankProject });
+  const [showProjectForm, setShowProjectForm] = useState(false);
+
+  const [importRows, setImportRows] = useState([]);
+  const [importName, setImportName] = useState("");
+  const [importResult, setImportResult] = useState(null);
+  const [exportFrom, setExportFrom] = useState("");
+  const [exportTo, setExportTo] = useState("");
+  const [workingBatch, setWorkingBatch] = useState(null);
+
+  const admin = user?.role === "admin";
+  const canOversee = ["admin", "ceo"].includes(user?.role);
+
+  function notify(type, text) {
+    setFlash({ type, text });
+  }
+
+  async function load() {
+    try {
+      const me = await api("/auth/me");
+      setUser(me.user);
+      const qs = new URLSearchParams({ date });
+      if (me.user.role === "admin" && filterUser) qs.set("userId", filterUser);
+
+      const requests = [api(`/tasks?${qs}`), api("/projects")];
+      if (me.user.role === "admin") requests.push(api("/users"), api("/data/import/batches"));
+      const [plan, pr, usersRes, batchesRes] = await Promise.all(requests);
+
+      setTasks(plan.tasks);
+      setLocked(plan.locked);
+      setLockInfo(plan.lock || null);
+      setProjects(pr.projects);
+      if (usersRes) setUsers(usersRes.users);
+      if (batchesRes) setBatches(batchesRes.batches);
+    } catch (e) {
+      if (e.status === 401) {
+        logout();
+        return;
+      }
+      notify("error", e.message);
+    } finally {
+      setBooting(false);
+    }
+  }
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("dailyflow_theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("date", date);
+    window.history.replaceState({}, "", url);
+  }, [date]);
+
+  useEffect(() => {
+    if (!flash) return;
+    const timer = setTimeout(() => setFlash(null), flash.type === "error" ? 6500 : 4000);
+    return () => clearTimeout(timer);
+  }, [flash]);
+
+  useEffect(() => {
+    if (token) {
+      setBooting(true);
+      load();
+    } else {
+      setBooting(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, date, filterUser]);
+
+  useEffect(() => {
+    setEditing(null);
+    setForm(newTask());
+  }, [date, filterUser]);
+
+  function logout() {
+    setAuthToken(null);
+    setToken(null);
+    setUser(null);
+    setTasks([]);
+    setUsers([]);
+    setProjects([]);
+    setBatches([]);
+    setFilterUser("");
+    setTab("plan");
+  }
+
+  async function login(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await api("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password })
+      });
+      setAuthToken(res.token);
+      setUser(res.user);
+      setToken(res.token);
+      setPassword("");
+    } catch (e) {
+      notify("error", e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startEdit(t) {
+    setEditing(t._id);
+    setForm({
+      title: t.title,
+      category: t.category || "Assignment",
+      plannedMinutes: t.plannedMinutes,
+      startTime: toTimeInput(t.startTime),
+      endTime: toTimeInput(t.endTime),
+      withPeople: t.withPeople || "",
+      project: t.project?._id || "",
+      status: t.status || "Planned"
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function saveTask(e) {
+    e.preventDefault();
+    if (admin && !filterUser) {
+      notify("error", "Select one employee in the Employee sheet filter before adding or editing a task.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const body = {
+        ...form,
+        plannedMinutes: Number(form.plannedMinutes),
+        date,
+        ...(admin ? { userId: filterUser } : {})
+      };
+      if (editing) await api(`/tasks/${editing}`, { method: "PATCH", body: JSON.stringify(body) });
+      else await api("/tasks", { method: "POST", body: JSON.stringify(body) });
+      notify("success", editing ? "Task updated." : "Task added.");
+      setForm(newTask());
+      setEditing(null);
+      await load();
+    } catch (e) {
+      notify("error", e.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeTask(id) {
+    if (!confirm("Delete this task?")) return;
+    try {
+      await api(`/tasks/${id}`, { method: "DELETE" });
+      notify("success", "Task deleted.");
+      if (editing === id) {
+        setEditing(null);
+        setForm(newTask());
+      }
+      await load();
+    } catch (e) {
+      notify("error", e.message);
+    }
+  }
+
+  async function lockAction(action) {
+    try {
+      await api(`/tasks/${action}/${date}`, { method: "POST" });
+      notify("success", action === "lock" ? "Sheet locked." : "Sheet unlocked.");
+      await load();
+    } catch (e) {
+      notify("error", e.message);
+    }
+  }
+
+  async function saveEmployee(e) {
+    e.preventDefault();
+    try {
+      if (editEmployee) {
+        const body = { ...employee };
+        if (!body.password) delete body.password;
+        await api(`/users/${editEmployee}`, { method: "PATCH", body: JSON.stringify(body) });
+        notify("success", "Account updated.");
+      } else {
+        await api("/users", { method: "POST", body: JSON.stringify(employee) });
+        notify("success", "Account created.");
+      }
+      setEmployee({ ...blankEmployee });
+      setEditEmployee(null);
+      setShowEmployeeForm(false);
+      await load();
+    } catch (e) {
+      notify("error", e.message);
+    }
+  }
+
+  async function toggleActive(u) {
+    try {
+      await api(`/users/${u._id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ active: !u.active })
+      });
+      notify("success", u.active ? `${u.name} deactivated.` : `${u.name} activated.`);
+      await load();
+    } catch (e) {
+      notify("error", e.message);
+    }
+  }
+
+  async function saveProject(e) {
+    e.preventDefault();
+    try {
+      await api("/projects", { method: "POST", body: JSON.stringify(projectForm) });
+      notify("success", "Project created.");
+      setProjectForm({ ...blankProject });
+      setShowProjectForm(false);
+      await load();
+    } catch (e) {
+      notify("error", e.message);
+    }
+  }
+
+  async function ceoReport() {
+    try {
+      const blob = await api(`/reports/ceo.pdf?date=${date}`);
+      downloadBlob(blob, `DailyFlow_CEO_Executive_Brief_${date}.pdf`);
+    } catch (e) {
+      notify("error", e.message);
+    }
+  }
+
+  async function exportData() {
+    try {
+      const q = new URLSearchParams();
+      if (exportFrom) q.set("dateFrom", exportFrom);
+      if (exportTo) q.set("dateTo", exportTo);
+      if (filterUser) q.set("userId", filterUser);
+      const blob = await api(`/data/export.csv?${q}`);
+      downloadBlob(blob, `DailyFlow_Export_${exportFrom || "all"}_to_${exportTo || "all"}.csv`);
+      notify("success", "Export downloaded.");
+    } catch (e) {
+      notify("error", e.message);
+    }
+  }
+
+  async function chooseImport(e) {
+    const file = e.target.files?.[0];
+    setImportResult(null);
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const rows = parseCSV(text);
+      if (!rows.length) throw new Error("No task rows found. Please choose a CSV with a header row.");
+      setImportRows(rows);
+      setImportName(file.name);
+    } catch (err) {
+      setImportRows([]);
+      setImportName("");
+      notify("error", err.message);
+    }
+  }
+
+  async function runImport() {
+    if (!importRows.length) return;
+    if (
+      !confirm(
+        `Import ${importRows.length} rows? Existing duplicate tasks will be skipped. You can undo this batch later from Recent imports.`
+      )
+    )
+      return;
+    try {
+      const result = await api("/data/import", {
+        method: "POST",
+        body: JSON.stringify({ records: importRows })
+      });
+      setImportResult(result);
+      notify(result.created ? "success" : "info", result.message);
+      setImportRows([]);
+      setImportName("");
+      await load();
+    } catch (e) {
+      notify("error", e.message);
+    }
+  }
+
+  async function undoBatch(batch) {
+    if (!confirm(`Undo this import and remove ${batch.count} imported task(s)?`)) return;
+    setWorkingBatch(batch.batchId);
+    try {
+      const res = await api(`/data/import/batches/${batch.batchId}`, { method: "DELETE" });
+      notify("success", res.message);
+      await load();
+    } catch (e) {
+      notify("error", e.message);
+    } finally {
+      setWorkingBatch(null);
+    }
+  }
+
+  const stats = useMemo(() => {
+    const totalMinutes = tasks.reduce((sum, t) => sum + t.plannedMinutes, 0);
+    const completed = tasks.filter((t) => t.status === "Completed").length;
+    const inProgress = tasks.filter((t) => t.status === "In Progress").length;
+    const byCategory = {};
+    const byOwner = new Map();
+    for (const t of tasks) {
+      const cat = t.category || "Other";
+      byCategory[cat] = (byCategory[cat] || 0) + t.plannedMinutes;
+      if (t.user) {
+        const key = t.user._id;
+        const entry = byOwner.get(key) || { name: t.user.name, department: t.user.department || "—", count: 0, minutes: 0 };
+        entry.count += 1;
+        entry.minutes += t.plannedMinutes;
+        byOwner.set(key, entry);
+      }
+    }
+    return {
+      totalMinutes,
+      hours: (totalMinutes / 60).toFixed(1),
+      completed,
+      inProgress,
+      progress: tasks.length ? Math.round((completed / tasks.length) * 100) : 0,
+      categories: Object.entries(byCategory).sort((a, b) => b[1] - a[1]),
+      owners: [...byOwner.values()].sort((a, b) => b.minutes - a.minutes)
+    };
+  }, [tasks]);
+
+  const filteredUsers = useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter((u) =>
+      [u.name, u.email, u.department, u.role].some((v) => String(v || "").toLowerCase().includes(q))
+    );
+  }, [users, empSearch]);
+
+  const initials = (name) =>
+    String(name || "?")
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((x) => x[0].toUpperCase())
+      .join("");
+
+  /* ---------------------------------------------------------------- LOGIN */
+  if (!token) {
+    return (
+      <div className="auth-page">
+        <button
+          className="icon-btn theme-toggle auth-theme"
+          onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+          title="Toggle theme"
+          aria-label="Toggle theme"
+        >
+          {theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
+        </button>
+
+        <section className="auth-hero">
+          <div className="auth-orb orb-one" />
+          <div className="auth-orb orb-two" />
+          <div className="brand brand-light">
+            <span className="brand-logo">
+              <Sparkles size={20} />
+            </span>
+            <div>
+              <strong>DailyFlow</strong>
+              <small>Work planning, simplified</small>
+            </div>
+          </div>
+
+          <div className="auth-hero-copy">
+            <span className="eyebrow light">DAILY WORK PLANNING</span>
+            <h1>
+              Plan your day.
+              <br />
+              <span className="gradient-text">See the whole picture.</span>
+            </h1>
+            <p>
+              A focused workspace for employees, managers and leadership to plan daily work, keep sheets
+              consistent and review progress at a glance.
+            </p>
+            <ul className="auth-features">
+              <li>
+                <CheckCircle2 size={18} /> Daily planning sheets with planned minutes and categories
+              </li>
+              <li>
+                <Clock3 size={18} /> Automatic 10:30 AM lock with admin override controls
+              </li>
+              <li>
+                <FileText size={18} /> CEO executive briefs and CSV import / export
+              </li>
+            </ul>
+          </div>
+
+          <div className="auth-hero-cards">
+            <div className="mini-card">
+              <span className="mini-icon">
+                <ListChecks size={18} />
+              </span>
+              <div>
+                <b>Structured plans</b>
+                <small>Tasks, time and ownership in one place</small>
+              </div>
+            </div>
+            <div className="mini-card offset">
+              <span className="mini-icon violet">
+                <BarChart3 size={18} />
+              </span>
+              <div>
+                <b>Clear overview</b>
+                <small>Participation and planned effort by category</small>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="auth-panel">
+          <form className="auth-card" onSubmit={login}>
+            <div className="auth-card-head">
+              <span className="eyebrow">WELCOME BACK</span>
+              <h2>Sign in to DailyFlow</h2>
+              <p>Use your work email and password to continue.</p>
+            </div>
+
+            {flash && (
+              <div className={`alert ${flash.type}`}>
+                <AlertTriangle size={16} />
+                <span>{flash.text}</span>
+              </div>
+            )}
+
+            <label className="field">
+              <span>Work email</span>
+              <div className="input-wrap">
+                <Mail size={16} />
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@company.com"
+                  autoComplete="username"
+                  required
+                />
+              </div>
+            </label>
+
+            <label className="field">
+              <span>Password</span>
+              <div className="input-wrap">
+                <KeyRound size={16} />
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="peek"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </label>
+
+            <button className="btn btn-primary full" disabled={busy}>
+              {busy ? <Loader2 size={17} className="spin" /> : <ArrowUpRight size={17} />}
+              {busy ? "Signing in…" : "Sign in"}
+            </button>
+            <p className="auth-foot">Need an account? Ask your DailyFlow administrator.</p>
+          </form>
+        </section>
+      </div>
+    );
+  }
+
+  /* ------------------------------------------------------------- DASHBOARD */
+  if (booting && !user) {
+    return (
+      <div className="splash">
+        <span className="brand-logo pulse">
+          <Sparkles size={22} />
+        </span>
+        <p>Loading your workspace…</p>
+      </div>
+    );
+  }
+
+  const navButton = (id, label, Icon, badge) => (
+    <button className={tab === id ? "nav-item active" : "nav-item"} onClick={() => setTab(id)}>
+      <Icon size={18} />
+      <span>{label}</span>
+      {badge ? <em>{badge}</em> : null}
+    </button>
+  );
+
+  const meta = TAB_META[tab] || TAB_META.plan;
+  const lockReason = lockInfo?.reason;
+  const dateIsToday = date === today();
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand brand-light">
+          <span className="brand-logo">
+            <Sparkles size={19} />
+          </span>
+          <div>
+            <strong>DailyFlow</strong>
+            <small>Work planning</small>
+          </div>
+        </div>
+
+        <nav className="side-nav">
+          <p className="nav-label">Workspace</p>
+          {navButton("plan", "Daily plan", ClipboardList)}
+          {navButton("projects", "Projects", FolderKanban, projects.length || null)}
+          {canOversee && navButton("overview", "Management overview", BarChart3)}
+          {admin && (
+            <>
+              <p className="nav-label">Administration</p>
+              {navButton("sheet", "Sheet dashboard", Layers)}
+              {navButton("employees", "Employees", Users, users.length || null)}
+            </>
+          )}
+        </nav>
+
+        {user?.role === "ceo" && (
+          <button className="ceo-cta" onClick={ceoReport}>
+            <span>
+              <FileText size={17} />
+              <b>CEO PDF brief</b>
+              <small>{date}</small>
+            </span>
+            <ArrowUpRight size={16} />
+          </button>
+        )}
+
+        <div className="sidebar-foot">
+          <div className="avatar">{initials(user?.name)}</div>
+          <div className="user-meta">
+            <b>{user?.name}</b>
+            <small>
+              {user?.role} · {user?.department || "Company"}
+            </small>
+          </div>
+          <button className="icon-btn ghost-light" title="Sign out" onClick={logout}>
+            <LogOut size={17} />
+          </button>
+        </div>
+      </aside>
+
+      <main className="main">
+        <header className="topbar">
+          <div className="topbar-title">
+            <span className="eyebrow">{dateIsToday ? "TODAY" : "SELECTED DATE"}</span>
+            <h1>{meta.title}</h1>
+            <p>{formatLongDate(date)}</p>
+          </div>
+
+          <div className="topbar-actions">
+            <div className="date-nav">
+              <button className="icon-btn" onClick={() => setDate(newDate(date, -1))} title="Previous day">
+                <ChevronLeft size={18} />
+              </button>
+              <label className="date-input">
+                <CalendarDays size={16} />
+                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              </label>
+              <button className="icon-btn" onClick={() => setDate(newDate(date, 1))} title="Next day">
+                <ChevronRight size={18} />
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={() => setDate(today())} disabled={dateIsToday}>
+                Today
+              </button>
+            </div>
+            <button className="icon-btn" onClick={load} title="Refresh data">
+              <RefreshCw size={17} />
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+              title="Toggle theme"
+            >
+              {theme === "light" ? <Moon size={17} /> : <Sun size={17} />}
+            </button>
+          </div>
+        </header>
+
+        {flash && (
+          <div className={`toast ${flash.type}`} role="status">
+            {flash.type === "error" ? <AlertTriangle size={17} /> : <CheckCircle2 size={17} />}
+            <span>{flash.text}</span>
+            <button onClick={() => setFlash(null)} aria-label="Dismiss">
+              <X size={15} />
+            </button>
+          </div>
+        )}
+
+        {(tab === "plan" || tab === "sheet") && (
+          <>
+            <section className="hero-strip">
+              <div>
+                <span className="eyebrow light">{tab === "sheet" ? "SHEET CONTROL" : "DAILY WORKSPACE"}</span>
+                <h2>{formatLongDate(date)}</h2>
+                <p>
+                  {tab === "sheet"
+                    ? "Review, correct and lock planning sheets for any employee."
+                    : "Capture the work you intend to focus on and track its status."}
+                </p>
+              </div>
+              <div className={`lock-chip ${locked ? "locked" : "open"}`} title={lockReason || ""}>
+                {locked ? <LockKeyhole size={16} /> : <Unlock size={16} />}
+                <div>
+                  <b>{locked ? "Sheet locked" : "Open for editing"}</b>
+                  <small>{lockReason || (locked ? "Unlock to make changes" : "Changes are allowed")}</small>
+                </div>
+              </div>
+            </section>
+
+            {admin && (
+              <section className="card control-card">
+                <div className="control-left">
+                  <label className="field compact">
+                    <span>Employee sheet</span>
+                    <select value={filterUser} onChange={(e) => setFilterUser(e.target.value)}>
+                      <option value="">All employees</option>
+                      {users.map((u) => (
+                        <option key={u._id} value={u._id}>
+                          {u.name} · {u.department || "No department"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {!filterUser && (
+                    <p className="hint">
+                      <AlertTriangle size={14} /> Select one employee to add or edit their tasks.
+                    </p>
+                  )}
+                </div>
+                <div className="button-row">
+                  <button className="btn btn-ghost" onClick={() => lockAction("unlock")}>
+                    <Unlock size={15} /> Unlock date
+                  </button>
+                  <button className="btn btn-warn" onClick={() => lockAction("lock")}>
+                    <LockKeyhole size={15} /> Lock date
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {admin && tab === "sheet" && (
+              <section className="card data-tools">
+                <div className="section-head">
+                  <div>
+                    <h3>
+                      <Download size={18} /> Historical data · Import &amp; export
+                    </h3>
+                    <p>Move planning records in and out of DailyFlow using CSV files.</p>
+                  </div>
+                </div>
+
+                <div className="data-grid">
+                  <div className="sub-card">
+                    <h4>
+                      <Upload size={16} /> Import historical tasks
+                    </h4>
+                    <p className="muted">
+                      Required columns: <code>date</code>, <code>employeeName</code> or <code>employeeEmail</code>,{" "}
+                      <code>title</code>, <code>plannedMinutes</code>. Optional: department, category, startTime,
+                      endTime, withPeople, status, projectNumber, projectTitle.
+                    </p>
+                    <label className="file-picker">
+                      <Upload size={15} />
+                      <span>{importName || "Choose CSV file"}</span>
+                      <input type="file" accept=".csv,text/csv" onChange={chooseImport} />
+                    </label>
+                    {importName && (
+                      <p className="file-note">
+                        {importName} · {importRows.length} row(s) ready
+                      </p>
+                    )}
+                    {importRows.length > 0 && (
+                      <>
+                        <div className="preview-note">
+                          <b>Preview:</b>{" "}
+                          {importRows
+                            .slice(0, 3)
+                            .map(
+                              (x) =>
+                                `${x.employeeName || x.employeeEmail || "Unknown"} — ${x.date} — ${
+                                  x.title || x.task || "Untitled"
+                                }`
+                            )
+                            .join("  |  ")}
+                          {importRows.length > 3 ? `  ·  +${importRows.length - 3} more` : ""}
+                        </div>
+                        <button className="btn btn-primary" onClick={runImport}>
+                          <Upload size={15} /> Import {importRows.length} rows
+                        </button>
+                      </>
+                    )}
+                    {importResult && (
+                      <div className="import-result">
+                        <b>{importResult.message}</b>
+                        <small>
+                          Created: {importResult.created} · Duplicates: {importResult.duplicates} · Invalid:{" "}
+                          {importResult.invalid}
+                        </small>
+                        {importResult.issues?.length > 0 && (
+                          <details>
+                            <summary>View {importResult.issues.length} import issue(s)</summary>
+                            {importResult.issues.slice(0, 20).map((x, idx) => (
+                              <p key={idx}>
+                                Row {x.row}: {x.message}
+                              </p>
+                            ))}
+                          </details>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="sub-card">
+                    <h4>
+                      <Download size={16} /> Export planning records
+                    </h4>
+                    <p className="muted">
+                      Export all employees or the selected one. Leave dates blank to export the full history.
+                    </p>
+                    <div className="two-fields">
+                      <label className="field compact">
+                        <span>From date</span>
+                        <input type="date" value={exportFrom} onChange={(e) => setExportFrom(e.target.value)} />
+                      </label>
+                      <label className="field compact">
+                        <span>To date</span>
+                        <input type="date" value={exportTo} onChange={(e) => setExportTo(e.target.value)} />
+                      </label>
+                    </div>
+                    <button className="btn btn-secondary" onClick={exportData}>
+                      <Download size={15} /> Export CSV
+                    </button>
+
+                    {batches.length > 0 && (
+                      <div className="batch-list">
+                        <p className="batch-title">Recent imports</p>
+                        {batches.slice(0, 5).map((b) => (
+                          <div className="batch-row" key={b.batchId}>
+                            <div>
+                              <b>{b.count} task(s)</b>
+                              <small>
+                                {b.dateFrom === b.dateTo ? b.dateFrom : `${b.dateFrom} → ${b.dateTo}`} ·{" "}
+                                {new Date(b.createdAt).toLocaleString()}
+                              </small>
+                            </div>
+                            <button
+                              className="btn btn-ghost btn-sm danger-text"
+                              onClick={() => undoBatch(b)}
+                              disabled={workingBatch === b.batchId}
+                            >
+                              {workingBatch === b.batchId ? (
+                                <Loader2 size={14} className="spin" />
+                              ) : (
+                                <Undo2 size={14} />
+                              )}
+                              Undo
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <section className="stat-grid">
+              <div className="stat-card">
+                <span className="stat-icon indigo">
+                  <ListChecks size={19} />
+                </span>
+                <div>
+                  <small>Tasks</small>
+                  <strong>{tasks.length}</strong>
+                  <em>{stats.inProgress} in progress</em>
+                </div>
+              </div>
+              <div className="stat-card">
+                <span className="stat-icon cyan">
+                  <Timer size={19} />
+                </span>
+                <div>
+                  <small>Planned time</small>
+                  <strong>{stats.hours}h</strong>
+                  <em>{stats.totalMinutes} minutes</em>
+                </div>
+              </div>
+              <div className="stat-card">
+                <span className="stat-icon emerald">
+                  <CheckCircle2 size={19} />
+                </span>
+                <div>
+                  <small>Completed</small>
+                  <strong>{stats.completed}</strong>
+                  <em>{stats.progress}% of tasks</em>
+                </div>
+              </div>
+              <div className="stat-card">
+                <span className="stat-icon amber">
+                  <Users size={19} />
+                </span>
+                <div>
+                  <small>{admin && !filterUser ? "People with tasks" : "Owner"}</small>
+                  <strong>{admin && !filterUser ? stats.owners.length : user?.name?.split(" ")[0] || "—"}</strong>
+                  <em>{filterUser ? users.find((u) => u._id === filterUser)?.name || "Selected employee" : date}</em>
+                </div>
+              </div>
+            </section>
+
+            <div className="workspace-grid">
+              <section className="card form-card">
+                <div className="section-head tight">
+                  <div>
+                    <h3>
+                      {editing ? <Edit3 size={18} /> : <Plus size={18} />}
+                      {editing ? "Edit task" : "Add a task"}
+                    </h3>
+                    <p>
+                      {admin
+                        ? filterUser
+                          ? `Entering data for ${users.find((u) => u._id === filterUser)?.name || "selected employee"}.`
+                          : "Select an employee sheet first."
+                        : "Use a suggestion or write your own task."}
+                    </p>
+                  </div>
+                </div>
+
+                {editing && (
+                  <div className="edit-banner">
+                    <Edit3 size={14} /> Editing an existing task
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditing(null);
+                        setForm(newTask());
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+
+                <form className="task-form" onSubmit={saveTask}>
+                  <label className="field span-2">
+                    <span>Task detail</span>
+                    <input
+                      list="task-suggestions"
+                      placeholder="What are you working on?"
+                      value={form.title}
+                      onChange={(e) => setForm({ ...form, title: e.target.value })}
+                      required
+                    />
+                    <datalist id="task-suggestions">
+                      {SUGGESTIONS.map((x) => (
+                        <option key={x} value={x} />
+                      ))}
+                    </datalist>
+                  </label>
+
+                  <label className="field">
+                    <span>Category</span>
+                    <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                      {CATEGORIES.map((x) => (
+                        <option key={x}>{x}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>Planned minutes</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="1440"
+                      value={form.plannedMinutes}
+                      onChange={(e) => setForm({ ...form, plannedMinutes: e.target.value })}
+                      required
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span>Status</span>
+                    <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                      {STATUSES.map((x) => (
+                        <option key={x}>{x}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>Project</span>
+                    <select value={form.project} onChange={(e) => setForm({ ...form, project: e.target.value })}>
+                      <option value="">No project</option>
+                      {projects.map((p) => (
+                        <option key={p._id} value={p._id}>
+                          {p.projectNumber} · {p.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>
+                      Start time <i>optional</i>
+                    </span>
+                    <input
+                      type="time"
+                      value={form.startTime}
+                      onChange={(e) => setForm({ ...form, startTime: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span>
+                      End time <i>optional</i>
+                    </span>
+                    <input
+                      type="time"
+                      value={form.endTime}
+                      onChange={(e) => setForm({ ...form, endTime: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="field span-2">
+                    <span>
+                      Working with <i>optional</i>
+                    </span>
+                    <input
+                      placeholder="People / team"
+                      value={form.withPeople}
+                      onChange={(e) => setForm({ ...form, withPeople: e.target.value })}
+                    />
+                  </label>
+
+                  <div className="form-actions span-2">
+                    <button className="btn btn-primary full" disabled={saving || (admin && !filterUser)}>
+                      {saving ? <Loader2 size={16} className="spin" /> : editing ? <CheckCircle2 size={16} /> : <Plus size={16} />}
+                      {editing ? "Save changes" : "Add task"}
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section className="card tasks-card">
+                <div className="section-head">
+                  <div>
+                    <h3>
+                      <ClipboardList size={18} /> {filterUser ? "Selected employee's tasks" : "Daily tasks"}
+                      <span className="count">{tasks.length}</span>
+                    </h3>
+                    <p>
+                      {tasks.length} task(s) · {stats.totalMinutes} planned minutes · {stats.hours} hours
+                    </p>
+                  </div>
+                  {tasks.length > 0 && (
+                    <div className="progress-wrap" title={`${stats.progress}% completed`}>
+                      <div className="progress-bar">
+                        <span style={{ width: `${stats.progress}%` }} />
+                      </div>
+                      <small>{stats.progress}% done</small>
+                    </div>
+                  )}
+                </div>
+
+                {tasks.length === 0 ? (
+                  <div className="empty-state">
+                    <span className="empty-icon">
+                      <ClipboardList size={26} />
+                    </span>
+                    <b>No tasks for this selection</b>
+                    <p>Add the first task using the form, or pick another date.</p>
+                  </div>
+                ) : (
+                  <div className="task-list">
+                    {tasks.map((t) => (
+                      <article className={`task-row status-line-${statusClass(t.status)}`} key={t._id}>
+                        <div className="task-content">
+                          <div className="task-title-row">
+                            <b>{t.title}</b>
+                            <span className={`status-badge ${statusClass(t.status)}`}>{t.status}</span>
+                          </div>
+                          <div className="task-meta">
+                            {t.user?.name && (
+                              <span className="meta-chip person">
+                                <Users size={12} /> {t.user.name}
+                              </span>
+                            )}
+                            <span className="meta-chip">
+                              <span className="dot" /> {t.category}
+                            </span>
+                            {(t.startTime || t.endTime) && (
+                              <span className="meta-chip">
+                                <Clock3 size={12} /> {toTimeInput(t.startTime) || "—"} –{" "}
+                                {toTimeInput(t.endTime) || "—"}
+                              </span>
+                            )}
+                            {t.withPeople && <span className="meta-chip">With {t.withPeople}</span>}
+                            {t.project && (
+                              <span className="meta-chip project">
+                                <FolderKanban size={12} /> {t.project.projectNumber}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="task-side">
+                          <span className="duration">{t.plannedMinutes} min</span>
+                          <button className="icon-btn" title="Edit task" onClick={() => startEdit(t)}>
+                            <Edit3 size={16} />
+                          </button>
+                          <button className="icon-btn danger" title="Delete task" onClick={() => removeTask(t._id)}>
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+
+        {tab === "employees" && admin && (
+          <>
+            <section className="card">
+              <div className="section-head">
+                <div>
+                  <h3>
+                    <Users size={18} /> Employees and accounts <span className="count">{users.length}</span>
+                  </h3>
+                  <p>Create accounts, assign roles and departments, and enable or disable access.</p>
+                </div>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setEmployee({ ...blankEmployee });
+                    setEditEmployee(null);
+                    setShowEmployeeForm((v) => !v);
+                  }}
+                >
+                  <UserPlus size={16} /> Add employee
+                </button>
+              </div>
+
+              {showEmployeeForm && (
+                <form className="task-form employee-form" onSubmit={saveEmployee}>
+                  <div className="form-banner span-2">
+                    <b>{editEmployee ? "Edit account" : "New employee account"}</b>
+                    <span>Passwords are hashed before storage. Minimum 8 characters.</span>
+                  </div>
+                  <label className="field">
+                    <span>Name</span>
+                    <input
+                      required
+                      value={employee.name}
+                      onChange={(e) => setEmployee({ ...employee, name: e.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Email</span>
+                    <input
+                      type="email"
+                      required
+                      value={employee.email}
+                      onChange={(e) => setEmployee({ ...employee, email: e.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>{editEmployee ? "New password (optional)" : "Initial password"}</span>
+                    <input
+                      type="text"
+                      minLength="8"
+                      required={!editEmployee}
+                      value={employee.password}
+                      onChange={(e) => setEmployee({ ...employee, password: e.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Department</span>
+                    <input
+                      value={employee.department}
+                      onChange={(e) => setEmployee({ ...employee, department: e.target.value })}
+                      placeholder="e.g. Design"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Role</span>
+                    <select value={employee.role} onChange={(e) => setEmployee({ ...employee, role: e.target.value })}>
+                      {["employee", "manager", "admin", "ceo"].map((x) => (
+                        <option key={x} value={x}>
+                          {x}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="form-actions span-2">
+                    <button className="btn btn-primary">
+                      {editEmployee ? <CheckCircle2 size={16} /> : <UserPlus size={16} />}
+                      {editEmployee ? "Update account" : "Create account"}
+                    </button>
+                    <button type="button" className="btn btn-ghost" onClick={() => setShowEmployeeForm(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
+
+            <section className="card">
+              <div className="toolbar">
+                <div className="input-wrap search">
+                  <Search size={16} />
+                  <input
+                    placeholder="Search by name, email, department or role"
+                    value={empSearch}
+                    onChange={(e) => setEmpSearch(e.target.value)}
+                  />
+                </div>
+                <span className="muted">{filteredUsers.length} of {users.length} shown</span>
+              </div>
+
+              <div className="employee-table">
+                {filteredUsers.map((u) => (
+                  <div className="employee-row" key={u._id}>
+                    <div className="avatar soft">{initials(u.name)}</div>
+                    <div className="employee-info">
+                      <b>
+                        {u.name}
+                        <span className={`role-badge role-${u.role}`}>{u.role}</span>
+                      </b>
+                      <small>
+                        {u.email} · {u.department || "No department"}
+                      </small>
+                    </div>
+                    <span className={u.active ? "tag active" : "tag inactive"}>{u.active ? "Active" : "Inactive"}</span>
+                    <div className="row-actions">
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => {
+                          setEmployee({
+                            name: u.name,
+                            email: u.email,
+                            password: "",
+                            role: u.role,
+                            department: u.department || ""
+                          });
+                          setEditEmployee(u._id);
+                          setShowEmployeeForm(true);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}
+                      >
+                        <Edit3 size={14} /> Edit
+                      </button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => toggleActive(u)}>
+                        {u.active ? "Deactivate" : "Activate"}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {filteredUsers.length === 0 && <div className="empty-state small">No employees match your search.</div>}
+              </div>
+            </section>
+          </>
+        )}
+
+        {tab === "projects" && (
+          <>
+            <section className="card">
+              <div className="section-head">
+                <div>
+                  <h3>
+                    <FolderKanban size={18} /> Project directory <span className="count">{projects.length}</span>
+                  </h3>
+                  <p>Project number, title and associated people.</p>
+                </div>
+                {admin && (
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setProjectForm({ ...blankProject });
+                      setShowProjectForm((v) => !v);
+                    }}
+                  >
+                    <Plus size={16} /> Add project
+                  </button>
+                )}
+              </div>
+
+              {admin && showProjectForm && (
+                <form className="task-form project-form" onSubmit={saveProject}>
+                  <div className="form-banner span-2">
+                    <b>New project</b>
+                    <span>Choose the people who should be associated with this project.</span>
+                  </div>
+                  <label className="field">
+                    <span>Project number</span>
+                    <input
+                      required
+                      placeholder="e.g. PRJ-001"
+                      value={projectForm.projectNumber}
+                      onChange={(e) => setProjectForm({ ...projectForm, projectNumber: e.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Project title</span>
+                    <input
+                      required
+                      placeholder="e.g. Website redesign"
+                      value={projectForm.title}
+                      onChange={(e) => setProjectForm({ ...projectForm, title: e.target.value })}
+                    />
+                  </label>
+                  <div className="field span-2">
+                    <span>
+                      People <i>optional</i>
+                    </span>
+                    <div className="chip-picker">
+                      {users.map((u) => {
+                        const selected = projectForm.people.includes(u._id);
+                        return (
+                          <button
+                            type="button"
+                            key={u._id}
+                            className={selected ? "pick-chip selected" : "pick-chip"}
+                            onClick={() =>
+                              setProjectForm({
+                                ...projectForm,
+                                people: selected
+                                  ? projectForm.people.filter((id) => id !== u._id)
+                                  : [...projectForm.people, u._id]
+                              })
+                            }
+                          >
+                            {selected && <CheckCircle2 size={13} />}
+                            {u.name}
+                          </button>
+                        );
+                      })}
+                      {users.length === 0 && <span className="muted">No users available.</span>}
+                    </div>
+                  </div>
+                  <div className="form-actions span-2">
+                    <button className="btn btn-primary">
+                      <Plus size={16} /> Create project
+                    </button>
+                    <button type="button" className="btn btn-ghost" onClick={() => setShowProjectForm(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
+
+            {projects.length === 0 ? (
+              <section className="card">
+                <div className="empty-state">
+                  <span className="empty-icon">
+                    <FolderKanban size={26} />
+                  </span>
+                  <b>No projects have been added</b>
+                  <p>{admin ? "Create the first project to link tasks to it." : "Projects will appear here once added."}</p>
+                </div>
+              </section>
+            ) : (
+              <section className="project-grid">
+                {projects.map((p) => (
+                  <article className="project-card card" key={p._id}>
+                    <div className="project-card-head">
+                      <span className="project-number">{p.projectNumber}</span>
+                      <span className="project-people-count">
+                        <Users size={13} /> {p.people?.length || 0}
+                      </span>
+                    </div>
+                    <h4>{p.title}</h4>
+                    <div className="member-list">
+                      {p.people?.length ? (
+                        p.people.map((m) => (
+                          <span className="member-chip" key={m._id}>
+                            <span className="mini-avatar">{initials(m.name)}</span>
+                            {m.name}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="muted">No members assigned</span>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </section>
+            )}
+          </>
+        )}
+
+        {tab === "overview" && canOversee && (
+          <>
+            <section className="stat-grid">
+              <div className="stat-card">
+                <span className="stat-icon indigo">
+                  <Target size={19} />
+                </span>
+                <div>
+                  <small>Planned time</small>
+                  <strong>{stats.hours}h</strong>
+                  <em>{stats.totalMinutes} minutes</em>
+                </div>
+              </div>
+              <div className="stat-card">
+                <span className="stat-icon cyan">
+                  <ListChecks size={19} />
+                </span>
+                <div>
+                  <small>Tasks planned</small>
+                  <strong>{tasks.length}</strong>
+                  <em>{stats.inProgress} in progress</em>
+                </div>
+              </div>
+              <div className="stat-card">
+                <span className="stat-icon emerald">
+                  <CheckCircle2 size={19} />
+                </span>
+                <div>
+                  <small>Completed</small>
+                  <strong>{stats.progress}%</strong>
+                  <em>{stats.completed} task(s)</em>
+                </div>
+              </div>
+              <div className="stat-card">
+                <span className="stat-icon amber">
+                  <Users size={19} />
+                </span>
+                <div>
+                  <small>People with tasks</small>
+                  <strong>{stats.owners.length}</strong>
+                  <em>{formatLongDate(date)}</em>
+                </div>
+              </div>
+            </section>
+
+            <div className="overview-grid">
+              <section className="card">
+                <div className="section-head tight">
+                  <div>
+                    <h3>
+                      <BarChart3 size={18} /> Planned effort by category
+                    </h3>
+                    <p>Share of planned minutes for {date}.</p>
+                  </div>
+                </div>
+                {stats.categories.length === 0 ? (
+                  <div className="empty-state small">No tasks were planned for this date.</div>
+                ) : (
+                  <div className="bar-list">
+                    {stats.categories.map(([cat, minutes]) => {
+                      const pct = stats.totalMinutes ? Math.round((minutes / stats.totalMinutes) * 100) : 0;
+                      return (
+                        <div className="bar-row" key={cat}>
+                          <div className="bar-label">
+                            <b>{cat}</b>
+                            <span>
+                              {(minutes / 60).toFixed(1)}h · {pct}%
+                            </span>
+                          </div>
+                          <div className="bar-track">
+                            <span style={{ width: `${Math.max(pct, 3)}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <section className="card">
+                <div className="section-head tight">
+                  <div>
+                    <h3>
+                      <Users size={18} /> People with planned work
+                    </h3>
+                    <p>Tasks and planned time per person for {date}.</p>
+                  </div>
+                </div>
+                {stats.owners.length === 0 ? (
+                  <div className="empty-state small">No task records for this date.</div>
+                ) : (
+                  <div className="owner-list">
+                    {stats.owners.map((o) => (
+                      <div className="owner-row" key={o.name}>
+                        <span className="avatar soft small">{initials(o.name)}</span>
+                        <div className="owner-info">
+                          <b>{o.name}</b>
+                          <small>{o.department}</small>
+                        </div>
+                        <div className="owner-nums">
+                          <b>{(o.minutes / 60).toFixed(1)}h</b>
+                          <small>{o.count} task(s)</small>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            <section className="card callout-card">
+              <div className="callout-icon">
+                <ShieldCheck size={24} />
+              </div>
+              <div>
+                <h3>Executive reporting</h3>
+                <p>
+                  The CEO Executive Brief PDF summarises participation and planned effort for the selected date. It is
+                  factual and uses planned minutes, not verified actual time.
+                </p>
+                {user?.role === "ceo" ? (
+                  <button className="btn btn-primary" onClick={ceoReport}>
+                    <FileText size={16} /> Generate CEO Executive Brief PDF
+                  </button>
+                ) : (
+                  <p className="muted small-note">Only a CEO account can generate the executive PDF brief.</p>
+                )}
+              </div>
+            </section>
+          </>
+        )}
+
+        <footer className="app-footer">
+          <span>DailyFlow</span>
+          <span>·</span>
+          <span>{user?.role} workspace</span>
+          <span>·</span>
+          <span>Planned minutes are not verified actual time.</span>
+        </footer>
+      </main>
+    </div>
+  );
 }
