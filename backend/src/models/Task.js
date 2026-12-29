@@ -10,6 +10,7 @@ const taskSchema = new mongoose.Schema(
     startTime: { type: String, default: "" },
     endTime: { type: String, default: "" },
     withPeople: { type: String, default: "" },
+    withUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     project: { type: mongoose.Schema.Types.ObjectId, ref: "Project", default: null },
     status: {
       type: String,

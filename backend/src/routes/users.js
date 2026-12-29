@@ -1,13 +1,24 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
+import WorkRequest from "../models/WorkRequest.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
 import { ROLES, isValidEmail } from "../utils/validate.js";
 
 const r = Router();
-r.use(auth, allow("admin"));
+r.use(auth);
+
+r.get(
+  "/directory",
+  asyncHandler(async (req, res) => {
+    const users = await User.find({ active: true }).select("name department role").sort({ name: 1 }).lean();
+    res.json({ users });
+  })
+);
+
+r.use(allow("admin"));
 
 function publicUser(u) {
   return {
@@ -99,6 +110,12 @@ r.patch(
 
     try {
       await u.save();
+      if (active === false) {
+        await WorkRequest.updateMany(
+          { to: u._id, status: "Pending" },
+          { $set: { status: "Cancelled", respondedAt: new Date() } }
+        );
+      }
       logActivity("User updated", {
         userId: String(req.user._id),
         targetUserId: String(u._id),

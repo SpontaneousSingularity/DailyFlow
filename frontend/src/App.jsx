@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BarChart3,
+  Bell,
   CalendarDays,
   CheckCircle2,
   ChevronLeft,
@@ -58,6 +59,7 @@ const newTask = () => ({
   startTime: "",
   endTime: "",
   withPeople: "",
+  withUserId: "",
   project: "",
   status: "Planned"
 });
@@ -66,6 +68,7 @@ const blankProject = { projectNumber: "", title: "", people: [] };
 
 const TAB_META = {
   plan: { title: "Daily plan", subtitle: "Plan and review your work for the selected day." },
+  requests: { title: "Work requests", subtitle: "Requests from colleagues to add tasks to your sheet." },
   sheet: { title: "Sheet dashboard", subtitle: "Review and maintain any employee's planning sheet." },
   employees: { title: "Employee management", subtitle: "Create accounts, assign roles and manage access." },
   projects: { title: "Project directory", subtitle: "Project numbers, titles and the people involved." },
@@ -154,6 +157,45 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
+function RequestTask({ task }) {
+  if (!task) {
+    return (
+      <div className="request-task">
+        <b>Task no longer available</b>
+      </div>
+    );
+  }
+  const start = toTimeInput(task.startTime);
+  const end = toTimeInput(task.endTime);
+  return (
+    <div className="request-task">
+      <b>{task.title}</b>
+      <div className="task-meta">
+        <span className="meta-chip">
+          <CalendarDays size={12} /> {task.date}
+        </span>
+        <span className="meta-chip">
+          <span className="dot" /> {task.category || "Assignment"}
+        </span>
+        <span className="meta-chip">
+          <Clock3 size={12} /> {task.plannedMinutes} min
+        </span>
+        {(start || end) && (
+          <span className="meta-chip">
+            <Clock3 size={12} /> {start || "—"} – {end || "—"}
+          </span>
+        )}
+        {task.project && (
+          <span className="meta-chip project">
+            <FolderKanban size={12} /> {task.project.projectNumber}
+          </span>
+        )}
+        {task.withPeople && <span className="meta-chip">With {task.withPeople}</span>}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [token, setToken] = useState(getToken());
   const [user, setUser] = useState(null);
@@ -171,6 +213,9 @@ export default function App() {
   const [lockInfo, setLockInfo] = useState(null);
   const [projects, setProjects] = useState([]);
   const [users, setUsers] = useState([]);
+  const [directoryUsers, setDirectoryUsers] = useState([]);
+  const [requestsData, setRequestsData] = useState({ incoming: [], outgoing: [] });
+  const [requestBusy, setRequestBusy] = useState(null);
   const [batches, setBatches] = useState([]);
   const [filterUser, setFilterUser] = useState("");
   const [flash, setFlash] = useState(null);
@@ -201,7 +246,11 @@ export default function App() {
 
   const admin = user?.role === "admin";
   const canOversee = ["admin", "ceo"].includes(user?.role);
-  const suggestionOwnerId = admin ? filterUser : user?.id || user?._id || "";
+  const taskOwnerId = admin ? filterUser : user?.id || user?._id || "";
+  const suggestionOwnerId = taskOwnerId;
+  const selectablePeople = directoryUsers.filter((u) => String(u._id) !== String(taskOwnerId));
+  const selectedCoworker = directoryUsers.find((u) => String(u._id) === String(form.withUserId));
+  const pendingIncoming = (requestsData.incoming || []).filter((request) => request.status === "Pending");
 
   function notify(type, text) {
     setFlash({ type, text });
@@ -214,14 +263,16 @@ export default function App() {
       const qs = new URLSearchParams({ date });
       if (me.user.role === "admin" && filterUser) qs.set("userId", filterUser);
 
-      const requests = [api(`/tasks?${qs}`), api("/projects")];
+      const requests = [api(`/tasks?${qs}`), api("/projects"), api("/users/directory"), api("/requests")];
       if (me.user.role === "admin") requests.push(api("/users"), api("/data/import/batches"));
-      const [plan, pr, usersRes, batchesRes] = await Promise.all(requests);
+      const [plan, pr, directoryRes, requestRes, usersRes, batchesRes] = await Promise.all(requests);
 
       setTasks(plan.tasks);
       setLocked(plan.locked);
       setLockInfo(plan.lock || null);
       setProjects(pr.projects);
+      setDirectoryUsers(directoryRes.users || []);
+      setRequestsData(requestRes || { incoming: [], outgoing: [] });
       if (usersRes) setUsers(usersRes.users);
       if (batchesRes) setBatches(batchesRes.batches);
     } catch (e) {
@@ -268,6 +319,18 @@ export default function App() {
     setSuggestionOpen(false);
     setSuggestionIndex(-1);
   }, [date, filterUser]);
+
+  useEffect(() => {
+    if (!token) return;
+    const refreshRequests = () => {
+      api("/requests")
+        .then((res) => setRequestsData(res || { incoming: [], outgoing: [] }))
+        .catch(() => {});
+    };
+    refreshRequests();
+    const timer = setInterval(refreshRequests, 60000);
+    return () => clearInterval(timer);
+  }, [token, tab]);
 
   useEffect(() => {
     if (!token || !suggestionOwnerId) {
@@ -348,6 +411,9 @@ export default function App() {
     setUser(null);
     setTasks([]);
     setUsers([]);
+    setDirectoryUsers([]);
+    setRequestsData({ incoming: [], outgoing: [] });
+    setRequestBusy(null);
     setProjects([]);
     setBatches([]);
     setFilterUser("");
@@ -377,6 +443,7 @@ export default function App() {
   }
 
   function startEdit(t) {
+    const primaryWith = t.withUsers?.[0];
     setEditing(t._id);
     setSuggestionOpen(false);
     setSuggestionIndex(-1);
@@ -387,6 +454,7 @@ export default function App() {
       startTime: toTimeInput(t.startTime),
       endTime: toTimeInput(t.endTime),
       withPeople: t.withPeople || "",
+      withUserId: primaryWith?._id || primaryWith || "",
       project: t.project?._id || "",
       status: t.status || "Planned"
     });
@@ -407,9 +475,14 @@ export default function App() {
         date,
         ...(admin ? { userId: filterUser } : {})
       };
-      if (editing) await api(`/tasks/${editing}`, { method: "PATCH", body: JSON.stringify(body) });
-      else await api("/tasks", { method: "POST", body: JSON.stringify(body) });
-      notify("success", editing ? "Task updated." : "Task added.");
+      const response = editing
+        ? await api(`/tasks/${editing}`, { method: "PATCH", body: JSON.stringify(body) })
+        : await api("/tasks", { method: "POST", body: JSON.stringify(body) });
+      let message = editing ? "Task updated." : "Task added.";
+      if (response?.requestSent) {
+        message += ` Request sent to ${response.requestedWith?.name || "the selected person"}.`;
+      }
+      notify("success", message);
       setForm(newTask());
       setEditing(null);
       setSuggestionOpen(false);
@@ -436,6 +509,25 @@ export default function App() {
       await load();
     } catch (e) {
       notify("error", e.message);
+    }
+  }
+
+  async function respondRequest(request, action) {
+    setRequestBusy(request._id);
+    try {
+      const res = await api(`/requests/${request._id}/${action}`, { method: "POST" });
+      if (action === "accept") {
+        const addedDate = res.task?.date || request.task?.date;
+        notify("success", `Task added to your sheet${addedDate ? ` for ${addedDate}` : ""}.`);
+        setSuggestionsVersion((v) => v + 1);
+      } else {
+        notify("success", "Request declined.");
+      }
+      await load();
+    } catch (e) {
+      notify("error", e.message);
+    } finally {
+      setRequestBusy(null);
     }
   }
 
@@ -795,6 +887,7 @@ export default function App() {
         <nav className="side-nav">
           <p className="nav-label">Workspace</p>
           {navButton("plan", "Daily plan", ClipboardList)}
+          {navButton("requests", "Requests", Bell, pendingIncoming.length || null)}
           {navButton("projects", "Projects", FolderKanban, projects.length || null)}
           {canOversee && navButton("overview", "Management overview", BarChart3)}
           {admin && (
@@ -834,9 +927,9 @@ export default function App() {
       <main className="main">
         <header className="topbar">
           <div className="topbar-title">
-            <span className="eyebrow">{dateIsToday ? "TODAY" : "SELECTED DATE"}</span>
+            <span className="eyebrow">{tab === "requests" ? "COLLABORATION" : dateIsToday ? "TODAY" : "SELECTED DATE"}</span>
             <h1>{meta.title}</h1>
-            <p>{formatLongDate(date)}</p>
+            <p>{tab === "requests" ? "Incoming and sent collaboration requests" : formatLongDate(date)}</p>
           </div>
 
           <div className="topbar-actions">
@@ -898,6 +991,24 @@ export default function App() {
                 </div>
               </div>
             </section>
+
+            {pendingIncoming.length > 0 && (
+              <section className="card request-banner">
+                <div className="request-banner-icon">
+                  <Bell size={19} />
+                </div>
+                <div className="request-banner-copy">
+                  <b>
+                    {pendingIncoming.length} work request{pendingIncoming.length === 1 ? "" : "s"} waiting for your
+                    response
+                  </b>
+                  <p>Accept a request to add its task to your sheet automatically.</p>
+                </div>
+                <button className="btn btn-primary btn-sm" onClick={() => setTab("requests")}>
+                  Review requests <ArrowUpRight size={15} />
+                </button>
+              </section>
+            )}
 
             {admin && (
               <section className="card control-card">
@@ -1286,12 +1397,39 @@ export default function App() {
                     />
                   </label>
 
+                  <div className="field span-2">
+                    <span>
+                      Working with <i>optional · sends a request</i>
+                    </span>
+                    <select
+                      value={form.withUserId}
+                      onChange={(e) => setForm({ ...form, withUserId: e.target.value })}
+                    >
+                      <option value="">No DailyFlow person</option>
+                      {selectablePeople.map((u) => (
+                        <option key={u._id} value={u._id}>
+                          {u.name}
+                          {u.department ? ` · ${u.department}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    {form.withUserId && (
+                      <p className="collab-note">
+                        <Bell size={13} />
+                        <span>
+                          A request will be sent to <b>{selectedCoworker?.name || "the selected person"}</b>. If
+                          accepted, this task is added to their sheet for {date}.
+                        </span>
+                      </p>
+                    )}
+                  </div>
+
                   <label className="field span-2">
                     <span>
-                      Working with <i>optional</i>
+                      Other people / team <i>optional</i>
                     </span>
                     <input
-                      placeholder="People / team"
+                      placeholder="External names or team notes"
                       value={form.withPeople}
                       onChange={(e) => setForm({ ...form, withPeople: e.target.value })}
                     />
@@ -1337,47 +1475,59 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="task-list">
-                    {tasks.map((t) => (
-                      <article className={`task-row status-line-${statusClass(t.status)}`} key={t._id}>
-                        <div className="task-content">
-                          <div className="task-title-row">
-                            <b>{t.title}</b>
-                            <span className={`status-badge ${statusClass(t.status)}`}>{t.status}</span>
-                          </div>
-                          <div className="task-meta">
-                            {t.user?.name && (
-                              <span className="meta-chip person">
-                                <Users size={12} /> {t.user.name}
-                              </span>
-                            )}
-                            <span className="meta-chip">
-                              <span className="dot" /> {t.category}
-                            </span>
-                            {(t.startTime || t.endTime) && (
+                    {tasks.map((t) => {
+                      const withNames = [
+                        ...(t.withUsers || []).map((u) => u?.name).filter(Boolean),
+                        String(t.withPeople || "").trim()
+                      ]
+                        .filter(Boolean)
+                        .join(", ");
+                      return (
+                        <article className={`task-row status-line-${statusClass(t.status)}`} key={t._id}>
+                          <div className="task-content">
+                            <div className="task-title-row">
+                              <b>{t.title}</b>
+                              <span className={`status-badge ${statusClass(t.status)}`}>{t.status}</span>
+                            </div>
+                            <div className="task-meta">
+                              {t.user?.name && (
+                                <span className="meta-chip person">
+                                  <Users size={12} /> {t.user.name}
+                                </span>
+                              )}
                               <span className="meta-chip">
-                                <Clock3 size={12} /> {toTimeInput(t.startTime) || "—"} –{" "}
-                                {toTimeInput(t.endTime) || "—"}
+                                <span className="dot" /> {t.category}
                               </span>
-                            )}
-                            {t.withPeople && <span className="meta-chip">With {t.withPeople}</span>}
-                            {t.project && (
-                              <span className="meta-chip project">
-                                <FolderKanban size={12} /> {t.project.projectNumber}
-                              </span>
-                            )}
+                              {(t.startTime || t.endTime) && (
+                                <span className="meta-chip">
+                                  <Clock3 size={12} /> {toTimeInput(t.startTime) || "—"} –{" "}
+                                  {toTimeInput(t.endTime) || "—"}
+                                </span>
+                              )}
+                              {withNames && (
+                                <span className="meta-chip person">
+                                  <Users size={12} /> With {withNames}
+                                </span>
+                              )}
+                              {t.project && (
+                                <span className="meta-chip project">
+                                  <FolderKanban size={12} /> {t.project.projectNumber}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                        <div className="task-side">
-                          <span className="duration">{t.plannedMinutes} min</span>
-                          <button className="icon-btn" title="Edit task" onClick={() => startEdit(t)}>
-                            <Edit3 size={16} />
-                          </button>
-                          <button className="icon-btn danger" title="Delete task" onClick={() => removeTask(t._id)}>
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      </article>
-                    ))}
+                          <div className="task-side">
+                            <span className="duration">{t.plannedMinutes} min</span>
+                            <button className="icon-btn" title="Edit task" onClick={() => startEdit(t)}>
+                              <Edit3 size={16} />
+                            </button>
+                            <button className="icon-btn danger" title="Delete task" onClick={() => removeTask(t._id)}>
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -1523,6 +1673,99 @@ export default function App() {
                   </div>
                 ))}
                 {filteredUsers.length === 0 && <div className="empty-state small">No employees match your search.</div>}
+              </div>
+            </section>
+          </>
+        )}
+
+        {tab === "requests" && (
+          <>
+            <section className="card">
+              <div className="section-head">
+                <div>
+                  <h3>
+                    <Bell size={18} /> Requests for you <span className="count">{pendingIncoming.length}</span>
+                  </h3>
+                  <p>Accept a request to automatically add its task to your sheet.</p>
+                </div>
+              </div>
+
+              <div className="request-list">
+                {pendingIncoming.map((request) => (
+                  <article className="request-card" key={request._id}>
+                    <div className="request-head">
+                      <div className="avatar soft small">
+                        {(request.from?.name || "?").slice(0, 1).toUpperCase()}
+                      </div>
+                      <div className="request-who">
+                        <b>{request.from?.name || "A colleague"}</b>
+                        <small>
+                          {request.from?.department || request.from?.role || "DailyFlow user"} · sent{" "}
+                          {new Date(request.createdAt).toLocaleString()}
+                        </small>
+                      </div>
+                    </div>
+                    <RequestTask task={request.task} />
+                    <div className="request-actions">
+                      <button
+                        className="btn btn-primary btn-sm"
+                        disabled={requestBusy === request._id}
+                        onClick={() => respondRequest(request, "accept")}
+                      >
+                        <CheckCircle2 size={15} /> Accept &amp; add to my sheet
+                      </button>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        disabled={requestBusy === request._id}
+                        onClick={() => respondRequest(request, "decline")}
+                      >
+                        <X size={15} /> Decline
+                      </button>
+                    </div>
+                  </article>
+                ))}
+                {pendingIncoming.length === 0 && (
+                  <div className="empty-state small">
+                    <b>No pending requests.</b>
+                    <p>When a colleague selects you in Working with, their task request appears here.</p>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            <section className="card">
+              <div className="section-head">
+                <div>
+                  <h3>
+                    Sent requests <span className="count">{requestsData.outgoing?.length || 0}</span>
+                  </h3>
+                  <p>Requests you sent to colleagues when they were selected in Working with.</p>
+                </div>
+              </div>
+
+              <div className="request-list">
+                {(requestsData.outgoing || []).map((request) => (
+                  <article className="request-card" key={request._id}>
+                    <div className="request-head">
+                      <div className="avatar soft small">
+                        {(request.to?.name || "?").slice(0, 1).toUpperCase()}
+                      </div>
+                      <div className="request-who">
+                        <b>To {request.to?.name || "DailyFlow user"}</b>
+                        <small>Sent {new Date(request.createdAt).toLocaleString()}</small>
+                      </div>
+                      <span className={`request-status ${String(request.status).toLowerCase()}`}>
+                        {request.status}
+                      </span>
+                    </div>
+                    <RequestTask task={request.task} />
+                  </article>
+                ))}
+                {(requestsData.outgoing || []).length === 0 && (
+                  <div className="empty-state small">
+                    You have not sent any work requests yet.
+                  </div>
+                )}
               </div>
             </section>
           </>

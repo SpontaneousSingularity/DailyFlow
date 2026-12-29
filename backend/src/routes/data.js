@@ -66,14 +66,21 @@ r.get(
 
     const tasks = await Task.find(filter)
       .populate("user", "name email department")
+      .populate("withUsers", "name")
       .populate("project", "projectNumber title")
       .sort({ date: 1, createdAt: 1 })
       .lean();
 
     const lines = [
       COLUMNS.join(","),
-      ...tasks.map((t) =>
-        [
+      ...tasks.map((t) => {
+        const withPeople = [
+          ...(t.withUsers || []).map((u) => u?.name).filter(Boolean),
+          String(t.withPeople || "").trim()
+        ]
+          .filter(Boolean)
+          .join(", ");
+        return [
           t.date,
           t.user?.name,
           t.user?.email,
@@ -83,14 +90,14 @@ r.get(
           t.category,
           t.startTime,
           t.endTime,
-          t.withPeople,
+          withPeople,
           t.status,
           t.project?.projectNumber,
           t.project?.title
         ]
           .map(csvCell)
-          .join(",")
-      )
+          .join(",");
+      })
     ];
 
     const filename = `DailyFlow_Export_${dateFrom || "all"}_to_${dateTo || "all"}.csv`;

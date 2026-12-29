@@ -1,7 +1,9 @@
 import { Router } from "express";
+import mongoose from "mongoose";
 import Task from "../models/Task.js";
 import User from "../models/User.js";
 import SheetLock from "../models/SheetLock.js";
+import WorkRequest from "../models/WorkRequest.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
@@ -21,6 +23,17 @@ function lockState(lock) {
 
 async function findLock(date) {
   return SheetLock.findOne({ date });
+}
+
+async function resolveWithUser(withUserId, ownerId) {
+  const id = String(withUserId || "").trim();
+  if (!id) return { user: null };
+  if (!mongoose.isValidObjectId(id) || String(ownerId) === id) {
+    return { error: "Select another active person to work with." };
+  }
+  const user = await User.findOne({ _id: id, active: true }).select("_id name");
+  if (!user) return { error: "Selected person was not found or is inactive." };
+  return { user };
 }
 
 r.get(
@@ -77,6 +90,7 @@ r.get(
 
     const tasks = await Task.find(filter)
       .populate("user", "name department")
+      .populate("withUsers", "name department")
       .populate("project", "projectNumber title")
       .sort({ createdAt: 1 });
     const lock = await findLock(date);
@@ -127,6 +141,10 @@ r.post(
       owner = u._id;
     }
 
+    const withLookup = await resolveWithUser(req.body.withUserId, owner);
+    if (withLookup.error) return res.status(400).json({ message: withLookup.error });
+    const withUser = withLookup.user;
+
     const task = await Task.create({
       user: owner,
       date,
@@ -136,11 +154,37 @@ r.post(
       startTime: start,
       endTime: end,
       withPeople: withPeople || "",
+      withUsers: withUser ? [withUser._id] : [],
       project: project || null,
       ...(status !== undefined ? { status } : {})
     });
 
-    res.status(201).json({ task });
+    let request = null;
+    if (withUser) {
+      try {
+        request = await WorkRequest.create({
+          task: task._id,
+          from: owner,
+          to: withUser._id,
+          status: "Pending"
+        });
+      } catch (e) {
+        await task.deleteOne();
+        throw e;
+      }
+      logActivity("Work request sent", {
+        userId: String(req.user._id),
+        requestId: String(request._id),
+        taskId: String(task._id),
+        to: String(withUser._id)
+      });
+    }
+
+    res.status(201).json({
+      task,
+      requestSent: Boolean(request),
+      requestedWith: withUser ? { id: withUser._id, name: withUser.name } : null
+    });
   })
 );
 
@@ -153,6 +197,7 @@ r.patch(
       return res.sendStatus(403);
     }
 
+    const oldOwnerId = String(t.user);
     const currentLock = await findLock(t.date);
     if (req.user.role !== "admin" && effectiveLocked(t.date, currentLock)) {
       return res.status(423).json({ message: "Sheet is locked." });
@@ -212,6 +257,60 @@ r.patch(
       t.user = u._id;
     }
 
+    const finalOwnerId = String(t.user);
+    const currentTargetId = t.withUsers?.[0] ? String(t.withUsers[0]) : "";
+    let requestToCreate = null;
+
+    if (req.body.withUserId !== undefined) {
+      const newTargetId = String(req.body.withUserId || "").trim();
+      if (newTargetId && newTargetId === finalOwnerId) {
+        return res.status(400).json({ message: "Select another person to work with." });
+      }
+      if (newTargetId !== currentTargetId) {
+        let newTarget = null;
+        if (newTargetId) {
+          const lookup = await resolveWithUser(newTargetId, finalOwnerId);
+          if (lookup.error) return res.status(400).json({ message: lookup.error });
+          newTarget = lookup.user;
+        }
+
+        await WorkRequest.updateMany(
+          {
+            task: t._id,
+            status: "Pending",
+            ...(newTarget ? { to: { $ne: newTarget._id } } : {})
+          },
+          { $set: { status: "Cancelled", respondedAt: new Date() } }
+        );
+        t.withUsers = newTarget ? [newTarget._id] : [];
+
+        if (newTarget) {
+          const existing = await WorkRequest.exists({
+            task: t._id,
+            to: newTarget._id,
+            status: "Pending"
+          });
+          if (!existing) requestToCreate = newTarget;
+        }
+      }
+    }
+
+    if (finalOwnerId !== oldOwnerId) {
+      if ((t.withUsers || []).some((id) => String(id) === finalOwnerId)) {
+        await WorkRequest.updateMany(
+          { task: t._id, status: "Pending" },
+          { $set: { status: "Cancelled", respondedAt: new Date() } }
+        );
+        t.withUsers = (t.withUsers || []).filter((id) => String(id) !== finalOwnerId);
+        requestToCreate = null;
+      } else {
+        await WorkRequest.updateMany(
+          { task: t._id, status: "Pending" },
+          { $set: { from: t.user } }
+        );
+      }
+    }
+
     // Normalise legacy values (e.g. "09:10 am") whenever the task is saved.
     if (t.isModified("startTime") || t.isModified("endTime")) {
       const start = normalizeTime(t.startTime);
@@ -226,12 +325,40 @@ r.patch(
     t.title = t.title.trim();
 
     await t.save();
+
+    let requestedWith = null;
+    if (requestToCreate) {
+      const target = await User.findOne({ _id: requestToCreate, active: true }).select("_id name");
+      if (target) {
+        const existing = await WorkRequest.exists({
+          task: t._id,
+          to: target._id,
+          status: "Pending"
+        });
+        if (!existing) {
+          const request = await WorkRequest.create({
+            task: t._id,
+            from: t.user,
+            to: target._id,
+            status: "Pending"
+          });
+          requestedWith = { id: target._id, name: target.name };
+          logActivity("Work request sent", {
+            userId: String(req.user._id),
+            requestId: String(request._id),
+            taskId: String(t._id),
+            to: String(target._id)
+          });
+        }
+      }
+    }
+
     logActivity("Task updated", {
       userId: String(req.user._id),
       taskId: String(t._id),
       date: t.date
     });
-    res.json({ task: t });
+    res.json({ task: t, requestSent: Boolean(requestedWith), requestedWith });
   })
 );
 
@@ -249,6 +376,10 @@ r.delete(
       return res.status(423).json({ message: "Sheet is locked." });
     }
 
+    await WorkRequest.updateMany(
+      { task: t._id, status: "Pending" },
+      { $set: { status: "Cancelled", respondedAt: new Date() } }
+    );
     await t.deleteOne();
     logActivity("Task deleted", {
       userId: String(req.user._id),
