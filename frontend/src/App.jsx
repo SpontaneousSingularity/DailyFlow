@@ -23,6 +23,7 @@ import {
   LockKeyhole,
   LogOut,
   Mail,
+  Menu,
   Moon,
   Plus,
   RefreshCw,
@@ -206,6 +207,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
 
   const [theme, setTheme] = useState(() => localStorage.getItem("dailyflow_theme") || "light");
+  const [navOpen, setNavOpen] = useState(false);
   const [tab, setTab] = useState("plan");
   const [date, setDate] = useState(initialDate);
   const [tasks, setTasks] = useState([]);
@@ -290,6 +292,25 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("dailyflow_theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setNavOpen(false);
+    };
+    const media = window.matchMedia("(max-width: 1024px)");
+    const onMediaChange = (e) => {
+      if (!e.matches) setNavOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    media.addEventListener("change", onMediaChange);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      media.removeEventListener("change", onMediaChange);
+      document.body.style.overflow = "";
+    };
+  }, [navOpen]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -409,6 +430,7 @@ export default function App() {
     setAuthToken(null);
     setToken(null);
     setUser(null);
+    setNavOpen(false);
     setTasks([]);
     setUsers([]);
     setDirectoryUsers([]);
@@ -860,7 +882,14 @@ export default function App() {
   }
 
   const navButton = (id, label, Icon, badge) => (
-    <button className={tab === id ? "nav-item active" : "nav-item"} onClick={() => setTab(id)}>
+    <button
+      className={tab === id ? "nav-item active" : "nav-item"}
+      aria-current={tab === id ? "page" : undefined}
+      onClick={() => {
+        setTab(id);
+        setNavOpen(false);
+      }}
+    >
       <Icon size={18} />
       <span>{label}</span>
       {badge ? <em>{badge}</em> : null}
@@ -873,18 +902,37 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand brand-light">
-          <span className="brand-logo">
-            <Sparkles size={19} />
-          </span>
-          <div>
-            <strong>DailyFlow</strong>
-            <small>Work planning</small>
+      {navOpen && (
+        <button
+          type="button"
+          className="nav-backdrop"
+          aria-label="Close navigation menu"
+          onClick={() => setNavOpen(false)}
+        />
+      )}
+
+      <aside id="main-sidebar" className={navOpen ? "sidebar open" : "sidebar"}>
+        <div className="sidebar-head">
+          <div className="brand brand-light">
+            <span className="brand-logo">
+              <Sparkles size={19} />
+            </span>
+            <div>
+              <strong>DailyFlow</strong>
+              <small>Work planning</small>
+            </div>
           </div>
+          <button
+            type="button"
+            className="icon-btn ghost-light sidebar-close"
+            aria-label="Close navigation menu"
+            onClick={() => setNavOpen(false)}
+          >
+            <X size={18} />
+          </button>
         </div>
 
-        <nav className="side-nav">
+        <nav className="side-nav" aria-label="Main navigation">
           <p className="nav-label">Workspace</p>
           {navButton("plan", "Daily plan", ClipboardList)}
           {navButton("requests", "Requests", Bell, pendingIncoming.length || null)}
@@ -926,10 +974,22 @@ export default function App() {
 
       <main className="main">
         <header className="topbar">
-          <div className="topbar-title">
-            <span className="eyebrow">{tab === "requests" ? "COLLABORATION" : dateIsToday ? "TODAY" : "SELECTED DATE"}</span>
-            <h1>{meta.title}</h1>
-            <p>{tab === "requests" ? "Incoming and sent collaboration requests" : formatLongDate(date)}</p>
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="icon-btn nav-toggle"
+              aria-label={navOpen ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={navOpen}
+              aria-controls="main-sidebar"
+              onClick={() => setNavOpen((open) => !open)}
+            >
+              {navOpen ? <X size={19} /> : <Menu size={19} />}
+            </button>
+            <div className="topbar-title">
+              <span className="eyebrow">{tab === "requests" ? "COLLABORATION" : dateIsToday ? "TODAY" : "SELECTED DATE"}</span>
+              <h1>{meta.title}</h1>
+              <p>{tab === "requests" ? "Incoming and sent collaboration requests" : formatLongDate(date)}</p>
+            </div>
           </div>
 
           <div className="topbar-actions">

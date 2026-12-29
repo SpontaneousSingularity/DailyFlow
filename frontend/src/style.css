@@ -170,6 +170,14 @@ h4 {
     transform: translateY(0);
   }
 }
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 
 .eyebrow {
   display: block;
@@ -730,9 +738,22 @@ h4 {
   border-right: 1px solid rgba(255, 255, 255, 0.06);
   overflow-y: auto;
 }
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .sidebar .brand {
   padding: 0 6px;
   margin-bottom: 10px;
+}
+.sidebar-close {
+  display: none;
+  margin-bottom: 10px;
+}
+.nav-backdrop {
+  display: none;
 }
 .side-nav {
   display: flex;
@@ -896,6 +917,20 @@ h4 {
   gap: 18px;
   flex-wrap: wrap;
   margin-bottom: 24px;
+}
+.topbar-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.nav-toggle {
+  display: none;
+  width: 40px;
+  height: 40px;
+  margin-top: 2px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 .topbar-title h1 {
   margin: 5px 0 3px;
@@ -2121,68 +2156,49 @@ h4 {
   }
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1024px) {
   .app-shell {
     display: block;
   }
+  .nav-toggle {
+    display: grid;
+  }
+  .topbar-left {
+    flex: 1;
+  }
   .sidebar {
-    position: static;
-    width: 100%;
-    height: auto;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    padding: 13px 16px;
-    overflow: visible;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 70;
+    width: min(86vw, 300px);
+    height: 100vh;
+    height: 100dvh;
+    padding: 20px 16px;
+    transform: translateX(-105%);
+    transition: transform 0.25s ease;
+    box-shadow: 24px 0 60px -30px rgba(2, 6, 23, 0.8);
+    overflow-y: auto;
   }
-  .sidebar .brand {
-    margin: 0 auto 0 0;
+  .sidebar.open {
+    transform: translateX(0);
+  }
+  .sidebar-close {
+    display: grid;
+  }
+  .nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 65;
+    width: 100%;
+    height: 100%;
     padding: 0;
-  }
-  .sidebar .brand small {
-    display: none;
-  }
-  .side-nav {
-    order: 3;
-    width: 100%;
-    flex-direction: row;
-    gap: 6px;
-    overflow-x: auto;
-    padding-bottom: 2px;
-  }
-  .nav-label {
-    display: none;
-  }
-  .nav-item {
-    width: auto;
-    flex-shrink: 0;
-    padding: 9px 12px;
-    font-size: 12.5px;
-    white-space: nowrap;
-  }
-  .ceo-cta {
-    order: 2;
-    margin-top: 0;
-    padding: 8px 11px;
-  }
-  .ceo-cta small {
-    display: none;
-  }
-  .ceo-cta > span {
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-  }
-  .sidebar-foot {
-    order: 2;
-    margin-top: 0;
-    padding-top: 0;
-    border-top: 0;
-    gap: 6px;
-  }
-  .sidebar-foot .user-meta {
-    display: none;
+    border: 0;
+    background: rgba(2, 6, 23, 0.55);
+    backdrop-filter: blur(2px);
+    animation: fade-in 0.2s ease both;
   }
   .main {
     padding: 20px 18px 32px;
