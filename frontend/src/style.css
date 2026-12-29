@@ -334,6 +334,93 @@ h4 {
   color: var(--muted-2);
 }
 
+.suggestion-wrap {
+  position: relative;
+}
+.suggestion-wrap input {
+  padding-right: 38px;
+}
+.suggestion-spinner {
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.suggestion-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 292px;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+.suggestion-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.suggestion-item span {
+  overflow-wrap: anywhere;
+}
+.suggestion-item small {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted-2);
+}
+.suggestion-item:hover,
+.suggestion-item.active {
+  background: var(--primary-soft);
+  border-color: rgba(99, 102, 241, 0.22);
+  color: var(--primary);
+}
+.suggestion-item:hover small,
+.suggestion-item.active small {
+  color: var(--muted);
+}
+.suggestion-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.suggestion-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.suggestion-hint b {
+  color: var(--text-2);
+  font-weight: 700;
+}
+
 .input-wrap {
   position: relative;
   display: flex;
@@ -1298,6 +1385,7 @@ h4 {
 .form-card {
   position: sticky;
   top: 20px;
+  z-index: 5;
   margin-bottom: 20px;
 }
 .task-form {

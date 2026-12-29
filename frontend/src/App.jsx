@@ -64,17 +64,6 @@ const newTask = () => ({
 const blankEmployee = { name: "", email: "", password: "DemoPass123", role: "employee", department: "" };
 const blankProject = { projectNumber: "", title: "", people: [] };
 
-const SUGGESTIONS = [
-  "Documentation, mail and miscellaneous",
-  "Reviewing and coordinating work",
-  "Client communication and follow-up",
-  "Preparing reports",
-  "Internal meeting",
-  "External meeting",
-  "Project assignment",
-  "Learning and development"
-];
-
 const TAB_META = {
   plan: { title: "Daily plan", subtitle: "Plan and review your work for the selected day." },
   sheet: { title: "Sheet dashboard", subtitle: "Review and maintain any employee's planning sheet." },
@@ -189,6 +178,11 @@ export default function App() {
   const [form, setForm] = useState(newTask());
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [suggestions, setSuggestions] = useState([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionOpen, setSuggestionOpen] = useState(false);
+  const [suggestionIndex, setSuggestionIndex] = useState(-1);
+  const [suggestionsVersion, setSuggestionsVersion] = useState(0);
 
   const [employee, setEmployee] = useState({ ...blankEmployee });
   const [editEmployee, setEditEmployee] = useState(null);
@@ -207,6 +201,7 @@ export default function App() {
 
   const admin = user?.role === "admin";
   const canOversee = ["admin", "ceo"].includes(user?.role);
+  const suggestionOwnerId = admin ? filterUser : user?.id || user?._id || "";
 
   function notify(type, text) {
     setFlash({ type, text });
@@ -270,7 +265,82 @@ export default function App() {
   useEffect(() => {
     setEditing(null);
     setForm(newTask());
+    setSuggestionOpen(false);
+    setSuggestionIndex(-1);
   }, [date, filterUser]);
+
+  useEffect(() => {
+    if (!token || !suggestionOwnerId) {
+      setSuggestions([]);
+      setSuggestionsLoading(false);
+      return;
+    }
+
+    const qs = new URLSearchParams({ category: form.category || "Assignment" });
+    if (admin) qs.set("userId", suggestionOwnerId);
+
+    let cancelled = false;
+    setSuggestions([]);
+    setSuggestionIndex(-1);
+    setSuggestionsLoading(true);
+
+    api(`/tasks/suggestions?${qs}`)
+      .then((res) => {
+        if (!cancelled) setSuggestions(res.suggestions || []);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setSuggestions([]);
+          if (e.status !== 401) notify("error", e.message);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSuggestionsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, admin, suggestionOwnerId, form.category, suggestionsVersion]);
+
+  const filteredSuggestions = useMemo(() => {
+    const q = form.title.trim().toLowerCase();
+    const list = q ? suggestions.filter((s) => s.title.toLowerCase().includes(q)) : suggestions;
+    return list.slice(0, 8);
+  }, [suggestions, form.title]);
+
+  function chooseSuggestion(title) {
+    setForm((prev) => ({ ...prev, title }));
+    setSuggestionOpen(false);
+    setSuggestionIndex(-1);
+  }
+
+  function handleTitleKeyDown(e) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setSuggestionOpen(true);
+      if (filteredSuggestions.length) {
+        setSuggestionIndex((i) => (i + 1) % filteredSuggestions.length);
+      }
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      if (!suggestionOpen || !filteredSuggestions.length) return;
+      e.preventDefault();
+      setSuggestionIndex((i) => (i <= 0 ? filteredSuggestions.length - 1 : i - 1));
+      return;
+    }
+    if (e.key === "Enter" && suggestionOpen && suggestionIndex >= 0 && filteredSuggestions[suggestionIndex]) {
+      e.preventDefault();
+      chooseSuggestion(filteredSuggestions[suggestionIndex].title);
+      return;
+    }
+    if (e.key === "Escape") {
+      setSuggestionOpen(false);
+      setSuggestionIndex(-1);
+    }
+  }
 
   function logout() {
     setAuthToken(null);
@@ -282,6 +352,9 @@ export default function App() {
     setBatches([]);
     setFilterUser("");
     setTab("plan");
+    setSuggestions([]);
+    setSuggestionsLoading(false);
+    setSuggestionOpen(false);
   }
 
   async function login(e) {
@@ -305,6 +378,8 @@ export default function App() {
 
   function startEdit(t) {
     setEditing(t._id);
+    setSuggestionOpen(false);
+    setSuggestionIndex(-1);
     setForm({
       title: t.title,
       category: t.category || "Assignment",
@@ -337,6 +412,9 @@ export default function App() {
       notify("success", editing ? "Task updated." : "Task added.");
       setForm(newTask());
       setEditing(null);
+      setSuggestionOpen(false);
+      setSuggestionIndex(-1);
+      setSuggestionsVersion((v) => v + 1);
       await load();
     } catch (e) {
       notify("error", e.message);
@@ -354,6 +432,7 @@ export default function App() {
         setEditing(null);
         setForm(newTask());
       }
+      setSuggestionsVersion((v) => v + 1);
       await load();
     } catch (e) {
       notify("error", e.message);
@@ -474,6 +553,7 @@ export default function App() {
       notify(result.created ? "success" : "info", result.message);
       setImportRows([]);
       setImportName("");
+      setSuggestionsVersion((v) => v + 1);
       await load();
     } catch (e) {
       notify("error", e.message);
@@ -486,6 +566,7 @@ export default function App() {
     try {
       const res = await api(`/data/import/batches/${batch.batchId}`, { method: "DELETE" });
       notify("success", res.message);
+      setSuggestionsVersion((v) => v + 1);
       await load();
     } catch (e) {
       notify("error", e.message);
@@ -1031,7 +1112,7 @@ export default function App() {
                         ? filterUser
                           ? `Entering data for ${users.find((u) => u._id === filterUser)?.name || "selected employee"}.`
                           : "Select an employee sheet first."
-                        : "Use a suggestion or write your own task."}
+                        : "Start typing to see suggestions from your past tasks."}
                     </p>
                   </div>
                 </div>
@@ -1052,25 +1133,98 @@ export default function App() {
                 )}
 
                 <form className="task-form" onSubmit={saveTask}>
-                  <label className="field span-2">
-                    <span>Task detail</span>
-                    <input
-                      list="task-suggestions"
-                      placeholder="What are you working on?"
-                      value={form.title}
-                      onChange={(e) => setForm({ ...form, title: e.target.value })}
-                      required
-                    />
-                    <datalist id="task-suggestions">
-                      {SUGGESTIONS.map((x) => (
-                        <option key={x} value={x} />
-                      ))}
-                    </datalist>
-                  </label>
+                  <div className="field span-2 task-detail-field">
+                    <span>
+                      Task detail <i>past tasks for this category</i>
+                    </span>
+                    <div className="suggestion-wrap">
+                      <input
+                        id="task-detail"
+                        autoComplete="off"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={suggestionOpen && Boolean(suggestionOwnerId)}
+                        aria-controls="task-detail-suggestions"
+                        aria-activedescendant={
+                          suggestionIndex >= 0 && filteredSuggestions[suggestionIndex]
+                            ? `task-detail-option-${suggestionIndex}`
+                            : undefined
+                        }
+                        placeholder="What are you working on?"
+                        value={form.title}
+                        onFocus={() => setSuggestionOpen(true)}
+                        onChange={(e) => {
+                          setForm({ ...form, title: e.target.value });
+                          setSuggestionOpen(true);
+                          setSuggestionIndex(-1);
+                        }}
+                        onKeyDown={handleTitleKeyDown}
+                        onBlur={() => setSuggestionOpen(false)}
+                        required
+                      />
+                      {suggestionsLoading && (
+                        <Loader2 size={15} className="spin suggestion-spinner" aria-hidden="true" />
+                      )}
+                      {suggestionOpen && suggestionOwnerId && (
+                        <div className="suggestion-menu" id="task-detail-suggestions" role="listbox">
+                          {suggestionsLoading && suggestions.length === 0 && (
+                            <div className="suggestion-state">
+                              <Loader2 size={14} className="spin" /> Loading past task details…
+                            </div>
+                          )}
+                          {!suggestionsLoading && filteredSuggestions.length === 0 && (
+                            <div className="suggestion-state">
+                              {suggestions.length === 0
+                                ? `No past ${form.category} tasks${admin ? " for this employee" : ""} yet.`
+                                : `No past ${form.category} details match. New text will be saved for next time.`}
+                            </div>
+                          )}
+                          {!suggestionsLoading &&
+                            filteredSuggestions.map((s, idx) => (
+                              <button
+                                type="button"
+                                role="option"
+                                id={`task-detail-option-${idx}`}
+                                aria-selected={idx === suggestionIndex}
+                                key={s.title.toLowerCase()}
+                                className={`suggestion-item ${idx === suggestionIndex ? "active" : ""}`}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onMouseEnter={() => setSuggestionIndex(idx)}
+                                onClick={() => chooseSuggestion(s.title)}
+                              >
+                                <span>{s.title}</span>
+                                <small>
+                                  Used {s.count}×{s.lastUsed ? ` · last ${s.lastUsed}` : ""}
+                                </small>
+                              </button>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                    <p className="suggestion-hint">
+                      {suggestionOwnerId ? (
+                        <>
+                          Suggestions come from{" "}
+                          {admin ? "the selected employee's" : "your"} past <b>{form.category}</b> tasks. New
+                          tasks are remembered for next time.
+                        </>
+                      ) : (
+                        "Select one employee in the Employee sheet filter to see their past task suggestions."
+                      )}
+                    </p>
+                  </div>
 
                   <label className="field">
                     <span>Category</span>
-                    <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                    <select
+                      value={form.category}
+                      onChange={(e) => {
+                        setForm({ ...form, category: e.target.value });
+                        setSuggestions([]);
+                        setSuggestionOpen(false);
+                        setSuggestionIndex(-1);
+                      }}
+                    >
                       {CATEGORIES.map((x) => (
                         <option key={x}>{x}</option>
                       ))}

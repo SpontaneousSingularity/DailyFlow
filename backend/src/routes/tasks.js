@@ -24,6 +24,45 @@ async function findLock(date) {
 }
 
 r.get(
+  "/suggestions",
+  asyncHandler(async (req, res) => {
+    const category = String(req.query.category || "").trim();
+    let ownerId = req.user._id;
+
+    if (["admin", "ceo"].includes(req.user.role) && req.query.userId) {
+      const employee = await User.findById(req.query.userId).select("_id");
+      if (!employee) return res.status(404).json({ message: "Selected employee not found." });
+      ownerId = employee._id;
+    }
+
+    const match = { user: ownerId };
+    if (category) {
+      // Treat legacy rows without a category as Assignment, matching the model default.
+      match.category = category === "Assignment" ? { $in: ["Assignment", "", null] } : category;
+    }
+
+    const rows = await Task.aggregate([
+      { $match: match },
+      { $sort: { date: -1, createdAt: -1 } },
+      {
+        $group: {
+          _id: { $toLower: { $trim: { input: "$title" } } },
+          title: { $first: "$title" },
+          count: { $sum: 1 },
+          lastUsed: { $first: "$date" }
+        }
+      },
+      { $sort: { count: -1, lastUsed: -1, title: 1 } },
+      { $limit: 500 }
+    ]);
+
+    res.json({
+      suggestions: rows.map(({ title, count, lastUsed }) => ({ title, count, lastUsed }))
+    });
+  })
+);
+
+r.get(
   "/",
   asyncHandler(async (req, res) => {
     const date = req.query.date || localDate();
