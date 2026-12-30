@@ -5,17 +5,20 @@ import {
   BarChart3,
   Bell,
   CalendarDays,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   Clock3,
+  Copy,
   Download,
   Edit3,
   Eye,
   EyeOff,
   FileText,
   FolderKanban,
+  HardDrive,
   KeyRound,
   Layers,
   ListChecks,
@@ -38,6 +41,7 @@ import {
   Unlock,
   Upload,
   UserPlus,
+  UserRound,
   Users,
   X
 } from "lucide-react";
@@ -74,6 +78,11 @@ const TAB_META = {
   sheet: { title: "Sheet dashboard", subtitle: "Review and maintain any employee's planning sheet." },
   employees: { title: "Employee management", subtitle: "Create accounts, assign roles and manage access." },
   projects: { title: "Project directory", subtitle: "Project numbers, titles and the people involved." },
+  directories: {
+    title: "Project directories",
+    subtitle: "Keep each person's NAS folder path in sync with the projects they work on."
+  },
+  profile: { title: "My profile", subtitle: "Your account details, login password and project NAS folders." },
   overview: { title: "Management overview", subtitle: "A quick factual snapshot of planned work for the selected day." }
 };
 
@@ -171,6 +180,30 @@ function downloadBlob(blob, filename) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+/** Copies text using the async Clipboard API and falls back for plain-HTTP LAN sessions. */
+async function copyToClipboard(text) {
+  const value = String(text ?? "");
+  if (navigator.clipboard?.writeText && window.isSecureContext) {
+    await navigator.clipboard.writeText(value);
+    return true;
+  }
+  const area = document.createElement("textarea");
+  area.value = value;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.left = "-9999px";
+  area.style.top = "0";
+  document.body.appendChild(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } finally {
+    area.remove();
+  }
+  return copied;
 }
 
 function DepartmentPicker({ value, departments, onChange }) {
@@ -403,6 +436,25 @@ export default function App() {
 
   const [projectForm, setProjectForm] = useState({ ...blankProject });
   const [showProjectForm, setShowProjectForm] = useState(false);
+  const [editProjectId, setEditProjectId] = useState(null);
+  const [projectSearch, setProjectSearch] = useState("");
+  const [projectPersonFilter, setProjectPersonFilter] = useState("");
+
+  const [profile, setProfile] = useState(null);
+  const [passwordForm, setPasswordForm] = useState({ current: "", next: "", confirm: "" });
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [editingPath, setEditingPath] = useState(null);
+  const [pathDraft, setPathDraft] = useState("");
+  const [pathBusy, setPathBusy] = useState(null);
+  const [copiedKey, setCopiedKey] = useState(null);
+  const [directories, setDirectories] = useState([]);
+  const [dirSearch, setDirSearch] = useState("");
+  const [dirPerson, setDirPerson] = useState("");
+  const [dirProject, setDirProject] = useState("");
+  const [resetTarget, setResetTarget] = useState(null);
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetConfirm, setResetConfirm] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
 
   const [importRows, setImportRows] = useState([]);
   const [importName, setImportName] = useState("");
@@ -430,9 +482,29 @@ export default function App() {
       const qs = new URLSearchParams({ date });
       if (me.user.role === "admin" && filterUser) qs.set("userId", filterUser);
 
-      const requests = [api(`/tasks?${qs}`), api("/projects"), api("/users/directory"), api("/requests"), api("/notifications")];
-      if (me.user.role === "admin") requests.push(api("/users"), api("/data/import/batches"), api("/departments"));
-      const [plan, pr, directoryRes, requestRes, notificationsRes, usersRes, batchesRes, departmentsRes] = await Promise.all(requests);
+      const requests = [
+        api(`/tasks?${qs}`),
+        api("/projects"),
+        api("/users/directory"),
+        api("/requests"),
+        api("/notifications"),
+        api("/profile")
+      ];
+      if (me.user.role === "admin") {
+        requests.push(api("/users"), api("/data/import/batches"), api("/departments"), api("/projects/directories"));
+      }
+      const [
+        plan,
+        pr,
+        directoryRes,
+        requestRes,
+        notificationsRes,
+        profileRes,
+        usersRes,
+        batchesRes,
+        departmentsRes,
+        directoriesRes
+      ] = await Promise.all(requests);
 
       setTasks(plan.tasks);
       setLocked(plan.locked);
@@ -441,9 +513,11 @@ export default function App() {
       setDirectoryUsers(directoryRes.users || []);
       setRequestsData(requestRes || { incoming: [], outgoing: [] });
       setNotifications(notificationsRes?.notifications || []);
+      setProfile(profileRes || null);
       if (usersRes) setUsers(usersRes.users);
       if (batchesRes) setBatches(batchesRes.batches);
       if (departmentsRes) setDepartments(departmentsRes.departments || []);
+      if (directoriesRes) setDirectories(directoriesRes.directories || []);
     } catch (e) {
       if (e.status === 401) {
         logout();
@@ -498,6 +572,21 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [reportOpen, reportBusy]);
+
+  useEffect(() => {
+    if (!resetTarget) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape" && !resetBusy) setResetTarget(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [resetTarget, resetBusy]);
+
+  useEffect(() => {
+    if (!copiedKey) return;
+    const timer = setTimeout(() => setCopiedKey(null), 1800);
+    return () => clearTimeout(timer);
+  }, [copiedKey]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -628,6 +717,23 @@ export default function App() {
     setProjects([]);
     setBatches([]);
     setFilterUser("");
+    setProfile(null);
+    setDirectories([]);
+    setPasswordForm({ current: "", next: "", confirm: "" });
+    setEditingPath(null);
+    setPathDraft("");
+    setPathBusy(null);
+    setCopiedKey(null);
+    setDirSearch("");
+    setDirPerson("");
+    setDirProject("");
+    setResetTarget(null);
+    setResetPassword("");
+    setResetConfirm("");
+    setEditProjectId(null);
+    setShowProjectForm(false);
+    setProjectSearch("");
+    setProjectPersonFilter("");
     setTab("plan");
     setSuggestions([]);
     setSuggestionsLoading(false);
@@ -797,16 +903,136 @@ export default function App() {
     }
   }
 
+  function openNewProject() {
+    setProjectForm({ ...blankProject });
+    setEditProjectId(null);
+    setShowProjectForm(true);
+  }
+
+  function startEditProject(p) {
+    setProjectForm({
+      projectNumber: p.projectNumber || "",
+      title: p.title || "",
+      people: (p.people || []).map((m) => (typeof m === "string" ? m : m._id))
+    });
+    setEditProjectId(p._id);
+    setShowProjectForm(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function closeProjectForm() {
+    setProjectForm({ ...blankProject });
+    setEditProjectId(null);
+    setShowProjectForm(false);
+  }
+
   async function saveProject(e) {
     e.preventDefault();
     try {
-      await api("/projects", { method: "POST", body: JSON.stringify(projectForm) });
-      notify("success", "Project created.");
-      setProjectForm({ ...blankProject });
-      setShowProjectForm(false);
+      if (editProjectId) {
+        await api(`/projects/${editProjectId}`, { method: "PATCH", body: JSON.stringify(projectForm) });
+        notify("success", "Project updated and directory assignments refreshed.");
+      } else {
+        await api("/projects", { method: "POST", body: JSON.stringify(projectForm) });
+        notify("success", "Project created.");
+      }
+      closeProjectForm();
       await load();
     } catch (e) {
       notify("error", e.message);
+    }
+  }
+
+  async function changePassword(e) {
+    e.preventDefault();
+    if (passwordForm.next.length < 8) {
+      notify("error", "New password must be at least 8 characters.");
+      return;
+    }
+    if (passwordForm.next !== passwordForm.confirm) {
+      notify("error", "New password and confirmation do not match.");
+      return;
+    }
+    setPasswordBusy(true);
+    try {
+      await api("/profile/password", {
+        method: "PATCH",
+        body: JSON.stringify({
+          currentPassword: passwordForm.current,
+          newPassword: passwordForm.next
+        })
+      });
+      setPasswordForm({ current: "", next: "", confirm: "" });
+      notify("success", "Login password updated.");
+    } catch (err) {
+      notify("error", err.message);
+    } finally {
+      setPasswordBusy(false);
+    }
+  }
+
+  function startEditPath(key, current) {
+    setEditingPath(key);
+    setPathDraft(current || "");
+  }
+
+  function cancelEditPath() {
+    setEditingPath(null);
+    setPathDraft("");
+  }
+
+  async function copyPath(key, text) {
+    if (!text) return;
+    try {
+      const copied = await copyToClipboard(text);
+      if (!copied) throw new Error("Copy was blocked by the browser.");
+      setCopiedKey(key);
+      notify("success", "NAS path copied.");
+    } catch {
+      notify("error", "Could not copy the path automatically. Select the path text and copy it manually.");
+    }
+  }
+
+  async function savePath(key, saveRequest) {
+    setPathBusy(key);
+    const value = pathDraft.trim();
+    try {
+      await saveRequest(value);
+      cancelEditPath();
+      await load();
+      notify("success", value ? "NAS path saved." : "NAS path cleared.");
+    } catch (err) {
+      notify("error", err.message);
+    } finally {
+      setPathBusy(null);
+    }
+  }
+
+  async function resetEmployeePassword(e) {
+    e.preventDefault();
+    if (resetPassword.length < 8) {
+      notify("error", "New password must be at least 8 characters.");
+      return;
+    }
+    if (resetPassword !== resetConfirm) {
+      notify("error", "New password and confirmation do not match.");
+      return;
+    }
+    if (!resetTarget) return;
+    setResetBusy(true);
+    try {
+      await api(`/users/${resetTarget._id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ password: resetPassword })
+      });
+      notify("success", `Login password reset for ${resetTarget.name}.`);
+      setResetTarget(null);
+      setResetPassword("");
+      setResetConfirm("");
+    } catch (err) {
+      notify("error", err.message);
+    } finally {
+      setResetBusy(false);
     }
   }
 
@@ -975,6 +1201,83 @@ export default function App() {
       [u.name, u.email, u.department, u.role].some((v) => String(v || "").toLowerCase().includes(q))
     );
   }, [users, empSearch]);
+
+  const filteredProjects = useMemo(() => {
+    const tokens = projectSearch
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+    return projects.filter((p) => {
+      if (
+        projectPersonFilter &&
+        !(p.people || []).some((m) => String(m._id || m) === projectPersonFilter)
+      ) {
+        return false;
+      }
+      if (!tokens.length) return true;
+      const haystack = [
+        p.projectNumber,
+        p.title,
+        ...(p.people || []).map((m) => `${m.name || ""} ${m.department || ""}`)
+      ]
+        .join(" ")
+        .toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }, [projects, projectSearch, projectPersonFilter]);
+
+  const directoryPeopleOptions = useMemo(() => {
+    const map = new Map();
+    for (const row of directories) {
+      const id = String(row.user._id);
+      if (!map.has(id)) map.set(id, row.user);
+    }
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [directories]);
+
+  const directoryProjectOptions = useMemo(() => {
+    const map = new Map();
+    for (const row of directories) {
+      const id = String(row.project._id);
+      if (!map.has(id)) map.set(id, row.project);
+    }
+    return [...map.values()].sort((a, b) => a.projectNumber.localeCompare(b.projectNumber));
+  }, [directories]);
+
+  const filteredDirectories = useMemo(() => {
+    const tokens = dirSearch
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+    return directories.filter((row) => {
+      if (dirPerson && String(row.user._id) !== dirPerson) return false;
+      if (dirProject && String(row.project._id) !== dirProject) return false;
+      if (!tokens.length) return true;
+      const haystack = [
+        row.user.name,
+        row.user.email,
+        row.user.department,
+        row.project.projectNumber,
+        row.project.title,
+        row.path
+      ]
+        .join(" ")
+        .toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }, [directories, dirSearch, dirPerson, dirProject]);
+
+  const directoryGroups = useMemo(() => {
+    const map = new Map();
+    for (const row of filteredDirectories) {
+      const id = String(row.user._id);
+      if (!map.has(id)) map.set(id, { user: row.user, rows: [] });
+      map.get(id).rows.push(row);
+    }
+    return [...map.values()];
+  }, [filteredDirectories]);
 
   const initials = (name) =>
     String(name || "?")
@@ -1170,6 +1473,97 @@ export default function App() {
       : `${activeReportRange.start} to ${activeReportRange.end} · ${
           reportType === "daily" ? 1 : reportType === "weekly" ? 7 : 30
         } day${reportType === "daily" ? "" : "s"}`;
+  const topbarSubtitle =
+    tab === "requests"
+      ? "Incoming and sent collaboration requests"
+      : tab === "profile"
+        ? "Account details, password and project NAS folders"
+        : tab === "directories"
+          ? "Per-person NAS paths for every project membership"
+          : formatLongDate(date);
+  const topbarEyebrow =
+    tab === "requests"
+      ? "COLLABORATION"
+      : tab === "profile"
+        ? "ACCOUNT"
+        : tab === "directories"
+          ? "ADMINISTRATION"
+          : dateIsToday
+            ? "TODAY"
+            : "SELECTED DATE";
+  const activeDirectoryFilters = Boolean(dirSearch.trim() || dirPerson || dirProject);
+  const profileUser = profile?.user || user;
+  const profileProjects = profile?.projects || [];
+
+  function renderPathControl(key, path, saveRequest) {
+    const busy = pathBusy === key;
+    if (editingPath === key) {
+      return (
+        <div className="path-editor">
+          <input
+            value={pathDraft}
+            onChange={(e) => setPathDraft(e.target.value)}
+            placeholder="\\\\nas\\share\\projects\\PRJ-001\\folder"
+            aria-label="NAS directory path"
+            autoFocus
+            disabled={busy}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                savePath(key, saveRequest);
+              } else if (e.key === "Escape") {
+                cancelEditPath();
+              }
+            }}
+          />
+          <div className="path-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => savePath(key, saveRequest)}
+              disabled={busy}
+            >
+              {busy ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
+              Save path
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={cancelEditPath} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    const copied = copiedKey === key;
+    return (
+      <div className="path-display">
+        {path ? (
+          <code className="path-text">{path}</code>
+        ) : (
+          <span className="path-empty">No NAS path saved yet.</span>
+        )}
+        <div className="path-actions">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => copyPath(key, path)}
+            disabled={!path}
+            title={path ? "Copy NAS path" : "No path to copy"}
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+            {copied ? "Copied" : "Copy"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => startEditPath(key, path)}
+          >
+            <Edit3 size={14} /> Edit path
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -1209,12 +1603,14 @@ export default function App() {
           {navButton("requests", "Requests", Bell, pendingIncoming.length || null)}
           {navButton("notifications", "Notifications", Bell, notifications.filter((n) => !n.readAt).length || null)}
           {navButton("projects", "Projects", FolderKanban, projects.length || null)}
+          {navButton("profile", "My profile", UserRound)}
           {canOversee && navButton("overview", "Management overview", BarChart3)}
           {admin && (
             <>
               <p className="nav-label">Administration</p>
               {navButton("sheet", "Sheet dashboard", Layers)}
               {navButton("employees", "Employees", Users, users.length || null)}
+              {navButton("directories", "Project directories", HardDrive, directories.length || null)}
             </>
           )}
         </nav>
@@ -1258,9 +1654,9 @@ export default function App() {
               {navOpen ? <X size={19} /> : <Menu size={19} />}
             </button>
             <div className="topbar-title">
-              <span className="eyebrow">{tab === "requests" ? "COLLABORATION" : dateIsToday ? "TODAY" : "SELECTED DATE"}</span>
+              <span className="eyebrow">{topbarEyebrow}</span>
               <h1>{meta.title}</h1>
-              <p>{tab === "requests" ? "Incoming and sent collaboration requests" : formatLongDate(date)}</p>
+              <p>{topbarSubtitle}</p>
             </div>
           </div>
 
@@ -2030,6 +2426,16 @@ export default function App() {
                       >
                         <Edit3 size={14} /> Edit
                       </button>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => {
+                          setResetTarget(u);
+                          setResetPassword("");
+                          setResetConfirm("");
+                        }}
+                      >
+                        <KeyRound size={14} /> Reset password
+                      </button>
                       <button className="btn btn-ghost btn-sm" onClick={() => toggleActive(u)}>
                         {u.active ? "Deactivate" : "Activate"}
                       </button>
@@ -2039,6 +2445,272 @@ export default function App() {
                 {filteredUsers.length === 0 && <div className="empty-state small">No employees match your search.</div>}
               </div>
             </section>
+          </>
+        )}
+
+        {tab === "profile" && (
+          <>
+            <section className="card profile-overview">
+              <div className="profile-identity">
+                <div className="avatar profile-avatar">{initials(profileUser?.name)}</div>
+                <div>
+                  <span className="eyebrow">PROFILE</span>
+                  <h3>
+                    {profileUser?.name}
+                    <span className={`role-badge role-${profileUser?.role}`}>{profileUser?.role}</span>
+                  </h3>
+                  <p>
+                    {profileUser?.email} · {profileUser?.department || "No department"}
+                  </p>
+                </div>
+              </div>
+              <div className="profile-facts">
+                <div className="profile-fact">
+                  <small>Name</small>
+                  <b>{profileUser?.name}</b>
+                </div>
+                <div className="profile-fact">
+                  <small>Email</small>
+                  <b>{profileUser?.email}</b>
+                </div>
+                <div className="profile-fact">
+                  <small>Department</small>
+                  <b>{profileUser?.department || "No department"}</b>
+                </div>
+              </div>
+              <p className="muted small-note">
+                Name, email and department are managed by an administrator from Employee management.
+              </p>
+            </section>
+
+            <div className="profile-grid">
+              <section className="card profile-password-card">
+                <div className="section-head tight">
+                  <div>
+                    <h3>
+                      <KeyRound size={18} /> Reset login password
+                    </h3>
+                    <p>Use at least 8 characters. You will keep your current session after changing it.</p>
+                  </div>
+                </div>
+                <form className="profile-password-form" onSubmit={changePassword}>
+                  <label className="field">
+                    <span>Current password</span>
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                      value={passwordForm.current}
+                      onChange={(e) => setPasswordForm({ ...passwordForm, current: e.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>New password</span>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      minLength="8"
+                      required
+                      value={passwordForm.next}
+                      onChange={(e) => setPasswordForm({ ...passwordForm, next: e.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Confirm new password</span>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      minLength="8"
+                      required
+                      value={passwordForm.confirm}
+                      onChange={(e) => setPasswordForm({ ...passwordForm, confirm: e.target.value })}
+                    />
+                  </label>
+                  <button className="btn btn-primary" disabled={passwordBusy}>
+                    {passwordBusy ? <Loader2 size={16} className="spin" /> : <KeyRound size={16} />}
+                    {passwordBusy ? "Updating..." : "Reset login password"}
+                  </button>
+                </form>
+              </section>
+
+              <section className="card profile-projects-card">
+                <div className="section-head tight">
+                  <div>
+                    <h3>
+                      <HardDrive size={18} /> Project NAS directories{" "}
+                      <span className="count">{profileProjects.length}</span>
+                    </h3>
+                    <p>
+                      NAS folder paths for the projects you work on, stored separately for you against each
+                      project ID.
+                    </p>
+                  </div>
+                </div>
+                {profileProjects.length === 0 ? (
+                  <div className="empty-state small">
+                    <b>No projects assigned yet</b>
+                    <p>Ask an administrator to add you to a project. Its NAS directory will appear here.</p>
+                  </div>
+                ) : (
+                  <div className="path-list">
+                    {profileProjects.map((p) => {
+                      const key = `me|${p._id}`;
+                      return (
+                        <article className="path-row" key={p._id}>
+                          <div className="path-row-head">
+                            <span className="project-number">{p.projectNumber}</span>
+                            <b>{p.title}</b>
+                          </div>
+                          {renderPathControl(key, p.path, (value) =>
+                            api(`/profile/projects/${p._id}/path`, {
+                              method: "PUT",
+                              body: JSON.stringify({ path: value })
+                            })
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+
+        {tab === "directories" && admin && (
+          <>
+            <section className="card">
+              <div className="section-head">
+                <div>
+                  <h3>
+                    <HardDrive size={18} /> Project directories{" "}
+                    <span className="count">{directories.length}</span>
+                  </h3>
+                  <p>
+                    Keep a NAS folder path for each person on each project. Several people can work on the same
+                    project, each with their own path.
+                  </p>
+                </div>
+                <button className="btn btn-ghost btn-sm" onClick={() => setTab("projects")}>
+                  <FolderKanban size={15} /> Manage project people
+                </button>
+              </div>
+
+              <div className="directory-filters">
+                <div className="input-wrap search">
+                  <Search size={16} />
+                  <input
+                    placeholder="Search by person, email, project ID, title or path"
+                    value={dirSearch}
+                    onChange={(e) => setDirSearch(e.target.value)}
+                  />
+                </div>
+                <label className="field compact">
+                  <span>Person</span>
+                  <select value={dirPerson} onChange={(e) => setDirPerson(e.target.value)}>
+                    <option value="">All people</option>
+                    {directoryPeopleOptions.map((person) => (
+                      <option key={person._id} value={person._id}>
+                        {person.name}
+                        {person.department ? ` · ${person.department}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field compact">
+                  <span>Project ID</span>
+                  <select value={dirProject} onChange={(e) => setDirProject(e.target.value)}>
+                    <option value="">All projects</option>
+                    {directoryProjectOptions.map((project) => (
+                      <option key={project._id} value={project._id}>
+                        {project.projectNumber} · {project.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {activeDirectoryFilters && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm filter-clear"
+                    onClick={() => {
+                      setDirSearch("");
+                      setDirPerson("");
+                      setDirProject("");
+                    }}
+                  >
+                    <X size={14} /> Clear filters
+                  </button>
+                )}
+              </div>
+              <p className="muted small-note">
+                {filteredDirectories.length} of {directories.length} person-project row
+                {directories.length === 1 ? "" : "s"} shown.
+              </p>
+            </section>
+
+            {directories.length === 0 ? (
+              <section className="card">
+                <div className="empty-state">
+                  <span className="empty-icon">
+                    <HardDrive size={26} />
+                  </span>
+                  <b>No project memberships yet</b>
+                  <p>Open Projects to create a project and assign the people who work on it.</p>
+                </div>
+              </section>
+            ) : directoryGroups.length === 0 ? (
+              <section className="card">
+                <div className="empty-state small">
+                  <b>No project directories match your filters</b>
+                  <p>Try another person, project ID or search term.</p>
+                </div>
+              </section>
+            ) : (
+              <div className="directory-groups">
+                {directoryGroups.map((group) => (
+                  <section className="card directory-person-card" key={group.user._id}>
+                    <div className="directory-person-head">
+                      <div className="avatar soft small">{initials(group.user.name)}</div>
+                      <div className="directory-person-info">
+                        <b>
+                          {group.user.name}
+                          {!group.user.active && <span className="tag inactive">Inactive</span>}
+                        </b>
+                        <small>
+                          {group.user.email || "No email"} · {group.user.department}
+                        </small>
+                      </div>
+                      <span className="count">
+                        {group.rows.length} project{group.rows.length === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    <div className="directory-rows">
+                      {group.rows.map((row) => {
+                        const key = `admin|${row.user._id}|${row.project._id}`;
+                        return (
+                          <article className="directory-row" key={key}>
+                            <div className="directory-project">
+                              <span className="project-number">{row.project.projectNumber}</span>
+                              <b>{row.project.title}</b>
+                            </div>
+                            {renderPathControl(key, row.path, (value) =>
+                              api("/projects/directories", {
+                                method: "PUT",
+                                body: JSON.stringify({
+                                  userId: row.user._id,
+                                  projectId: row.project._id,
+                                  path: value
+                                })
+                              })
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
           </>
         )}
 
@@ -2177,26 +2849,29 @@ export default function App() {
                   <h3>
                     <FolderKanban size={18} /> Project directory <span className="count">{projects.length}</span>
                   </h3>
-                  <p>Project number, title and associated people.</p>
+                  <p>Project number, title and associated people. Several people can work on the same project.</p>
                 </div>
                 {admin && (
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => {
-                      setProjectForm({ ...blankProject });
-                      setShowProjectForm((v) => !v);
-                    }}
-                  >
-                    <Plus size={16} /> Add project
-                  </button>
+                  <div className="button-row">
+                    <button className="btn btn-ghost" onClick={() => setTab("directories")}>
+                      <HardDrive size={16} /> Project directories
+                    </button>
+                    <button className="btn btn-primary" onClick={openNewProject}>
+                      <Plus size={16} /> Add project
+                    </button>
+                  </div>
                 )}
               </div>
 
               {admin && showProjectForm && (
                 <form className="task-form project-form" onSubmit={saveProject}>
                   <div className="form-banner span-2">
-                    <b>New project</b>
-                    <span>Choose the people who should be associated with this project.</span>
+                    <b>{editProjectId ? "Edit project" : "New project"}</b>
+                    <span>
+                      {editProjectId
+                        ? "Update project details or change who works on it. Removing a person also clears their saved NAS path for this project."
+                        : "Choose the people who should be associated with this project."}
+                    </span>
                   </div>
                   <label className="field">
                     <span>Project number</span>
@@ -2218,7 +2893,7 @@ export default function App() {
                   </label>
                   <div className="field span-2">
                     <span>
-                      People <i>optional</i>
+                      People <i>optional · select everyone who works on this project</i>
                     </span>
                     <div className="chip-picker">
                       {users.map((u) => {
@@ -2239,6 +2914,7 @@ export default function App() {
                           >
                             {selected && <CheckCircle2 size={13} />}
                             {u.name}
+                            {u.department ? ` · ${u.department}` : ""}
                           </button>
                         );
                       })}
@@ -2247,14 +2923,41 @@ export default function App() {
                   </div>
                   <div className="form-actions span-2">
                     <button className="btn btn-primary">
-                      <Plus size={16} /> Create project
+                      {editProjectId ? <CheckCircle2 size={16} /> : <Plus size={16} />}
+                      {editProjectId ? "Save project" : "Create project"}
                     </button>
-                    <button type="button" className="btn btn-ghost" onClick={() => setShowProjectForm(false)}>
+                    <button type="button" className="btn btn-ghost" onClick={closeProjectForm}>
                       Cancel
                     </button>
                   </div>
                 </form>
               )}
+
+              <div className="toolbar project-toolbar">
+                <div className="input-wrap search">
+                  <Search size={16} />
+                  <input
+                    placeholder="Search by project ID, title or person"
+                    value={projectSearch}
+                    onChange={(e) => setProjectSearch(e.target.value)}
+                  />
+                </div>
+                <label className="field compact project-person-filter">
+                  <span>Person</span>
+                  <select value={projectPersonFilter} onChange={(e) => setProjectPersonFilter(e.target.value)}>
+                    <option value="">All people</option>
+                    {users.map((u) => (
+                      <option key={u._id} value={u._id}>
+                        {u.name}
+                        {u.department ? ` · ${u.department}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <span className="muted">
+                  {filteredProjects.length} of {projects.length} shown
+                </span>
+              </div>
             </section>
 
             {projects.length === 0 ? (
@@ -2267,15 +2970,29 @@ export default function App() {
                   <p>{admin ? "Create the first project to link tasks to it." : "Projects will appear here once added."}</p>
                 </div>
               </section>
+            ) : filteredProjects.length === 0 ? (
+              <section className="card">
+                <div className="empty-state small">
+                  <b>No projects match your search or person filter</b>
+                  <p>Try another project ID, title or person.</p>
+                </div>
+              </section>
             ) : (
               <section className="project-grid">
-                {projects.map((p) => (
+                {filteredProjects.map((p) => (
                   <article className="project-card card" key={p._id}>
                     <div className="project-card-head">
                       <span className="project-number">{p.projectNumber}</span>
-                      <span className="project-people-count">
-                        <Users size={13} /> {p.people?.length || 0}
-                      </span>
+                      <div className="project-card-tools">
+                        <span className="project-people-count">
+                          <Users size={13} /> {p.people?.length || 0}
+                        </span>
+                        {admin && (
+                          <button className="btn btn-ghost btn-sm" onClick={() => startEditProject(p)}>
+                            <Edit3 size={13} /> Edit
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <h4>{p.title}</h4>
                     <div className="member-list">
@@ -2438,6 +3155,88 @@ export default function App() {
           <span>Planned minutes are not verified actual time.</span>
         </footer>
       </main>
+
+      {resetTarget && admin && (
+        <div
+          className="report-modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !resetBusy) setResetTarget(null);
+          }}
+        >
+          <section
+            className="card report-modal reset-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reset-password-title"
+          >
+            <div className="report-modal-head">
+              <div>
+                <span className="eyebrow">ADMINISTRATION</span>
+                <h3 id="reset-password-title">Reset login password</h3>
+                <p>
+                  Set a new password for {resetTarget.name} ({resetTarget.email}). Share it securely; they can change
+                  it later from My profile.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setResetTarget(null)}
+                disabled={resetBusy}
+                aria-label="Close reset password"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form className="profile-password-form reset-form" onSubmit={resetEmployeePassword}>
+              <label className="field">
+                <span>New password</span>
+                <input
+                  type="text"
+                  autoComplete="new-password"
+                  spellCheck="false"
+                  minLength="8"
+                  required
+                  value={resetPassword}
+                  onChange={(e) => setResetPassword(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Confirm new password</span>
+                <input
+                  type="text"
+                  autoComplete="new-password"
+                  spellCheck="false"
+                  minLength="8"
+                  required
+                  value={resetConfirm}
+                  onChange={(e) => setResetConfirm(e.target.value)}
+                />
+              </label>
+              <div className="report-modal-foot">
+                <p className="muted small-note">
+                  Minimum 8 characters. The current password is replaced immediately.
+                </p>
+                <div className="button-row">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setResetTarget(null)}
+                    disabled={resetBusy}
+                  >
+                    Cancel
+                  </button>
+                  <button className="btn btn-primary" disabled={resetBusy}>
+                    {resetBusy ? <Loader2 size={16} className="spin" /> : <KeyRound size={16} />}
+                    {resetBusy ? "Resetting..." : "Reset password"}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
 
       {reportOpen && user?.role === "ceo" && (
         <div

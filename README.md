@@ -210,7 +210,11 @@ Other admin capabilities:
 - **Employees**: create/edit accounts, set roles/departments, reset passwords, activate/deactivate users.
   The last active admin cannot be demoted or deactivated.
 - **Sheet dashboard → Historical data**: import CSV, undo an import batch, export CSV by date range/employee.
-- **Projects**: admins can create projects and assign people.
+- **Projects**: admins can create/edit projects and assign multiple people to the same project.
+- **Project directories** (admin): search and filter every person-project membership by person, project ID,
+  or free text, and edit each person's NAS folder path. Removing a person from a project clears their saved path.
+- **My profile** (all users): view name, email and department, change the login password (current password
+  required), view each assigned project's NAS path with a copy button, and edit or clear that path.
 
 > For a quick revert of a bulk change, take a backup before large edits (see Backups above).
 
@@ -262,7 +266,8 @@ Or promote via mongosh: `db.users.updateOne({ email: "user@example.com" }, { $se
 - Daily task entry with suggestions, categories, planned minutes, optional start/end time, people, project and status
 - Employees see and edit only their own tasks; admins can maintain any employee's sheet
 - Lock rules: past dates locked, future dates open, today auto-locks at 10:30 IST; admin manual lock/unlock overrides
-- Admin employee management, project directory, CSV import/export with duplicate detection and batch undo
+- Admin employee management, project directory with per-person NAS folder paths, project search/filter by person and project ID, CSV import/export with duplicate detection and batch undo
+- Personal profile for every user with account details, self-service login password reset, and copyable/editable per-project NAS paths
 - CEO-only AI-assisted PDF executive briefs (`/api/reports/ceo.pdf`) for daily, weekly (past 7 days), monthly (past 30 days) or custom date ranges, aggregating participation, category/department percentages and actionable insights across every day in the period
 - Structured `[AUDIT]` logging for requests and key actions
 - Unit tests via `node --test`
@@ -284,16 +289,21 @@ Or promote via mongosh: `db.users.updateOne({ email: "user@example.com" }, { $se
 cd backend
 npm test
 ```
-Unit tests cover date validation, minutes validation, lock rules, CSV escaping and import dedup keys.
+Unit tests cover date validation, minutes validation, lock rules, CSV escaping, import dedup keys, CEO range analytics, and project-directory path validation/filtering.
 
 ## API overview
 | Method & path | Access | Purpose |
 | --- | --- | --- |
 | `POST /api/auth/login`, `GET /api/auth/me` | public / signed-in | Session |
+| `GET /api/profile` | signed-in | Own name, email, department and assigned project NAS paths |
+| `PATCH /api/profile/password` | signed-in | Change own login password (requires current password) |
+| `PUT /api/profile/projects/:projectId/path` | signed-in | Set/clear own NAS path for an assigned project |
 | `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/:id` | signed-in | Task listing and CRUD (scoped by role) |
 | `POST /api/tasks/lock/:date`, `POST /api/tasks/unlock/:date` | admin | Manual sheet lock override |
-| `GET /api/users`, `POST /api/users`, `PATCH /api/users/:id` | admin | Employee accounts |
+| `GET /api/users`, `POST /api/users`, `PATCH /api/users/:id` | admin | Employee accounts (including admin password reset) |
 | `GET/POST /api/projects`, `PATCH /api/projects/:id` | signed-in / admin | Project directory |
+| `GET /api/projects/directories?userId=&projectId=&q=` | admin | All per-person project NAS paths with filters |
+| `PUT /api/projects/directories` | admin | Set/clear a person's NAS path for a project membership |
 | `GET /api/reports/ceo.pdf?date=YYYY-MM-DD` | CEO | Daily AI-assisted executive PDF brief with actionable insights |
 | `GET /api/reports/ceo.pdf?type=weekly&date=YYYY-MM-DD` | CEO | Weekly brief for the 7 days ending on `date` |
 | `GET /api/reports/ceo.pdf?type=monthly&date=YYYY-MM-DD` | CEO | Monthly brief for the 30 days ending on `date` |
