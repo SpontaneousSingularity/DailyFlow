@@ -18,60 +18,49 @@ export function normalizeDirectoryPath(value) {
   return { value: trimmed };
 }
 
-export function directoryKey(userId, projectId) {
-  return `${String(userId)}|${String(projectId)}`;
-}
-
 /**
- * Builds one directory row per person/project membership using the project's
- * current people list and any saved per-person NAS path.
+ * Builds one directory row per person. Each person has a single NAS folder
+ * shared across every project they are assigned to.
  */
-export function buildDirectoryRows({ projects = [], directories = [] } = {}) {
-  const saved = new Map();
-  for (const entry of directories) {
-    const userId = String(entry.user?._id || entry.user || "");
-    const projectId = String(entry.project?._id || entry.project || "");
-    if (!userId || !projectId) continue;
-    saved.set(directoryKey(userId, projectId), entry);
-  }
-
-  const rows = [];
+export function buildDirectoryRows({ users = [], projects = [] } = {}) {
+  const projectsByUser = new Map();
   for (const project of projects) {
-    const projectId = String(project._id);
+    const projectInfo = {
+      _id: project._id,
+      projectNumber: project.projectNumber || "",
+      title: project.title || ""
+    };
     for (const rawPerson of project.people || []) {
       if (!rawPerson) continue;
-      const person = typeof rawPerson === "object" ? rawPerson : { _id: rawPerson, name: "Unnamed employee" };
-      const userId = String(person._id || "");
+      const userId = String(rawPerson._id || rawPerson);
       if (!userId) continue;
-      const entry = saved.get(directoryKey(userId, projectId));
-      rows.push({
-        id: entry?._id || null,
-        user: {
-          _id: person._id,
-          name: person.name || "Unnamed employee",
-          email: person.email || "",
-          department: String(person.department || "").trim() || "Unassigned",
-          active: person.active !== false
-        },
-        project: {
-          _id: project._id,
-          projectNumber: project.projectNumber || "",
-          title: project.title || ""
-        },
-        path: entry?.path || "",
-        updatedAt: entry?.updatedAt || null
-      });
+      if (!projectsByUser.has(userId)) projectsByUser.set(userId, []);
+      projectsByUser.get(userId).push(projectInfo);
     }
   }
 
-  return rows.sort(
-    (a, b) =>
-      a.user.name.localeCompare(b.user.name) ||
-      a.project.projectNumber.localeCompare(b.project.projectNumber)
-  );
+  return users
+    .map((person) => ({
+      user: {
+        _id: person._id,
+        name: person.name || "Unnamed employee",
+        email: person.email || "",
+        department: String(person.department || "").trim() || "Unassigned",
+        active: person.active !== false
+      },
+      path: person.nasPath || "",
+      updatedAt: person.nasPathUpdatedAt || null,
+      projects: (projectsByUser.get(String(person._id)) || []).sort((a, b) =>
+        a.projectNumber.localeCompare(b.projectNumber)
+      )
+    }))
+    .sort((a, b) => a.user.name.localeCompare(b.user.name));
 }
 
-/** Applies admin filters (person, project and free-text search) to directory rows. */
+/**
+ * Applies admin filters (person, assigned project and free-text search)
+ * to the per-person directory rows.
+ */
 export function filterDirectoryRows(rows = [], { userId = "", projectId = "", q = "" } = {}) {
   const userFilter = String(userId || "").trim();
   const projectFilter = String(projectId || "").trim();
@@ -83,15 +72,16 @@ export function filterDirectoryRows(rows = [], { userId = "", projectId = "", q 
 
   return rows.filter((row) => {
     if (userFilter && String(row.user._id) !== userFilter) return false;
-    if (projectFilter && String(row.project._id) !== projectFilter) return false;
+    if (projectFilter && !(row.projects || []).some((project) => String(project._id) === projectFilter)) {
+      return false;
+    }
     if (!tokens.length) return true;
     const haystack = [
       row.user.name,
       row.user.email,
       row.user.department,
-      row.project.projectNumber,
-      row.project.title,
-      row.path
+      row.path,
+      ...(row.projects || []).flatMap((project) => [project.projectNumber, project.title])
     ]
       .join(" ")
       .toLowerCase();

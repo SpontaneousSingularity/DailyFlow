@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildDirectoryRows,
-  directoryKey,
   filterDirectoryRows,
   normalizeDirectoryPath
 } from "../src/utils/directories.js";
@@ -24,66 +23,58 @@ test("normalizeDirectoryPath rejects invalid values", () => {
   assert.match(normalizeDirectoryPath("a".repeat(1025)).error, /1024/);
 });
 
-test("buildDirectoryRows creates one row per person and project membership", () => {
-  const projects = [
-    {
-      _id: "p1",
-      projectNumber: "PRJ-001",
-      title: "Alpha",
-      people: [
-        { _id: "u1", name: "Asha", email: "asha@example.com", department: "Design", active: true },
-        { _id: "u2", name: "Ravi", email: "ravi@example.com", department: "Accounts", active: true }
-      ]
-    },
-    {
-      _id: "p2",
-      projectNumber: "PRJ-002",
-      title: "Beta",
-      people: [
-        { _id: "u1", name: "Asha", email: "asha@example.com", department: "Design", active: true }
-      ]
-    }
+test("buildDirectoryRows creates one row per person with a single shared path", () => {
+  const updatedAt = new Date("2026-12-30T10:00:00.000Z");
+  const users = [
+    { _id: "u2", name: "Ravi", email: "ravi@example.com", department: "Accounts", active: true, nasPath: "\\\\nas\\ravi", nasPathUpdatedAt: updatedAt },
+    { _id: "u1", name: "Asha", email: "asha@example.com", department: "Design", active: true, nasPath: "\\\\nas\\asha", nasPathUpdatedAt: updatedAt },
+    { _id: "u3", name: "Noor", email: "noor@example.com", department: "Operations", active: false }
   ];
-  const directories = [
-    { _id: "d1", user: "u1", project: "p1", path: "\\\\nas\\alpha\\asha" },
-    { _id: "d2", user: "u2", project: "p1", path: "\\\\nas\\alpha\\ravi" },
-    { _id: "d3", user: "u1", project: "p3", path: "\\\\nas\\orphan" }
+  const projects = [
+    { _id: "p1", projectNumber: "PRJ-001", title: "Alpha", people: ["u1", "u2"] },
+    { _id: "p2", projectNumber: "PRJ-002", title: "Beta", people: ["u1"] }
   ];
 
-  const rows = buildDirectoryRows({ projects, directories });
+  const rows = buildDirectoryRows({ users, projects });
   assert.equal(rows.length, 3);
   assert.deepEqual(
-    rows.map((r) => [r.user.name, r.project.projectNumber, r.path]),
+    rows.map((row) => [
+      row.user.name,
+      row.path,
+      row.projects.map((project) => project.projectNumber)
+    ]),
     [
-      ["Asha", "PRJ-001", "\\\\nas\\alpha\\asha"],
-      ["Asha", "PRJ-002", ""],
-      ["Ravi", "PRJ-001", "\\\\nas\\alpha\\ravi"]
+      ["Asha", "\\\\nas\\asha", ["PRJ-001", "PRJ-002"]],
+      ["Noor", "", []],
+      ["Ravi", "\\\\nas\\ravi", ["PRJ-001"]]
     ]
   );
-  assert.equal(directoryKey("u1", "p1"), "u1|p1");
+  assert.equal(rows[0].updatedAt, updatedAt);
+  assert.equal(rows[1].updatedAt, null);
+  assert.equal(rows[1].user.active, false);
 });
 
-test("filterDirectoryRows filters by person, project and search tokens", () => {
+test("filterDirectoryRows filters by person, assigned project and search tokens", () => {
   const rows = buildDirectoryRows({
-    projects: [
-      {
-        _id: "p1",
-        projectNumber: "PRJ-001",
-        title: "Alpha",
-        people: [
-          { _id: "u1", name: "Asha", email: "asha@example.com", department: "Design" },
-          { _id: "u2", name: "Ravi", email: "ravi@example.com", department: "Accounts" }
-        ]
-      }
+    users: [
+      { _id: "u1", name: "Asha", email: "asha@example.com", department: "Design", nasPath: "\\\\nas\\asha" },
+      { _id: "u2", name: "Ravi", email: "ravi@example.com", department: "Accounts", nasPath: "\\\\nas\\ravi" },
+      { _id: "u3", name: "Noor", email: "noor@example.com", department: "Operations" }
     ],
-    directories: [{ user: "u1", project: "p1", path: "\\\\nas\\alpha\\asha" }]
+    projects: [
+      { _id: "p1", projectNumber: "PRJ-001", title: "Alpha", people: ["u1", "u2"] },
+      { _id: "p2", projectNumber: "PRJ-002", title: "Beta", people: ["u1"] }
+    ]
   });
 
   assert.equal(filterDirectoryRows(rows, { userId: "u1" }).length, 1);
   assert.equal(filterDirectoryRows(rows, { projectId: "p1" }).length, 2);
+  assert.equal(filterDirectoryRows(rows, { projectId: "p2" }).length, 1);
   assert.equal(filterDirectoryRows(rows, { projectId: "missing" }).length, 0);
   assert.equal(filterDirectoryRows(rows, { q: "prj-001 asha" }).length, 1);
+  assert.equal(filterDirectoryRows(rows, { q: "beta" }).length, 1);
   assert.equal(filterDirectoryRows(rows, { q: "accounts" }).length, 1);
-  assert.equal(filterDirectoryRows(rows, { q: "nas\\alpha" }).length, 1);
+  assert.equal(filterDirectoryRows(rows, { q: "nas\\asha" }).length, 1);
   assert.equal(filterDirectoryRows(rows, { userId: "u2", q: "alpha" }).length, 1);
+  assert.equal(filterDirectoryRows(rows, { q: "noor" }).length, 1);
 });

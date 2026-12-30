@@ -80,9 +80,9 @@ const TAB_META = {
   projects: { title: "Project directory", subtitle: "Project numbers, titles and the people involved." },
   directories: {
     title: "Project directories",
-    subtitle: "Keep each person's NAS folder path in sync with the projects they work on."
+    subtitle: "One NAS directory per person, searchable by person and project ID."
   },
-  profile: { title: "My profile", subtitle: "Your account details, login password and project NAS folders." },
+  profile: { title: "My profile", subtitle: "Your account details, login password and personal NAS directory." },
   overview: { title: "Management overview", subtitle: "A quick factual snapshot of planned work for the selected day." }
 };
 
@@ -931,7 +931,7 @@ export default function App() {
     try {
       if (editProjectId) {
         await api(`/projects/${editProjectId}`, { method: "PATCH", body: JSON.stringify(projectForm) });
-        notify("success", "Project updated and directory assignments refreshed.");
+        notify("success", "Project updated.");
       } else {
         await api("/projects", { method: "POST", body: JSON.stringify(projectForm) });
         notify("success", "Project created.");
@@ -1227,20 +1227,18 @@ export default function App() {
     });
   }, [projects, projectSearch, projectPersonFilter]);
 
-  const directoryPeopleOptions = useMemo(() => {
-    const map = new Map();
-    for (const row of directories) {
-      const id = String(row.user._id);
-      if (!map.has(id)) map.set(id, row.user);
-    }
-    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [directories]);
+  const directoryPeopleOptions = useMemo(
+    () => directories.map((row) => row.user).sort((a, b) => a.name.localeCompare(b.name)),
+    [directories]
+  );
 
   const directoryProjectOptions = useMemo(() => {
     const map = new Map();
     for (const row of directories) {
-      const id = String(row.project._id);
-      if (!map.has(id)) map.set(id, row.project);
+      for (const project of row.projects || []) {
+        const id = String(project._id);
+        if (!map.has(id)) map.set(id, project);
+      }
     }
     return [...map.values()].sort((a, b) => a.projectNumber.localeCompare(b.projectNumber));
   }, [directories]);
@@ -1253,31 +1251,22 @@ export default function App() {
       .filter(Boolean);
     return directories.filter((row) => {
       if (dirPerson && String(row.user._id) !== dirPerson) return false;
-      if (dirProject && String(row.project._id) !== dirProject) return false;
+      if (dirProject && !(row.projects || []).some((project) => String(project._id) === dirProject)) {
+        return false;
+      }
       if (!tokens.length) return true;
       const haystack = [
         row.user.name,
         row.user.email,
         row.user.department,
-        row.project.projectNumber,
-        row.project.title,
-        row.path
+        row.path,
+        ...(row.projects || []).flatMap((project) => [project.projectNumber, project.title])
       ]
         .join(" ")
         .toLowerCase();
       return tokens.every((token) => haystack.includes(token));
     });
   }, [directories, dirSearch, dirPerson, dirProject]);
-
-  const directoryGroups = useMemo(() => {
-    const map = new Map();
-    for (const row of filteredDirectories) {
-      const id = String(row.user._id);
-      if (!map.has(id)) map.set(id, { user: row.user, rows: [] });
-      map.get(id).rows.push(row);
-    }
-    return [...map.values()];
-  }, [filteredDirectories]);
 
   const initials = (name) =>
     String(name || "?")
@@ -1477,9 +1466,9 @@ export default function App() {
     tab === "requests"
       ? "Incoming and sent collaboration requests"
       : tab === "profile"
-        ? "Account details, password and project NAS folders"
+        ? "Account details, password and personal NAS directory"
         : tab === "directories"
-          ? "Per-person NAS paths for every project membership"
+          ? "One NAS directory per person, searchable by person and project"
           : formatLongDate(date);
   const topbarEyebrow =
     tab === "requests"
@@ -1493,6 +1482,7 @@ export default function App() {
             : "SELECTED DATE";
   const activeDirectoryFilters = Boolean(dirSearch.trim() || dirPerson || dirProject);
   const profileUser = profile?.user || user;
+  const profileDirectory = profile?.directory || { path: "", updatedAt: null };
   const profileProjects = profile?.projects || [];
 
   function renderPathControl(key, path, saveRequest) {
@@ -2537,41 +2527,51 @@ export default function App() {
                 <div className="section-head tight">
                   <div>
                     <h3>
-                      <HardDrive size={18} /> Project NAS directories{" "}
-                      <span className="count">{profileProjects.length}</span>
+                      <HardDrive size={18} /> My NAS directory
                     </h3>
                     <p>
-                      NAS folder paths for the projects you work on, stored separately for you against each
-                      project ID.
+                      One folder on the NAS where you save details for all your projects. Copy this path or
+                      update it if your folder changes.
                     </p>
                   </div>
                 </div>
-                {profileProjects.length === 0 ? (
-                  <div className="empty-state small">
-                    <b>No projects assigned yet</b>
-                    <p>Ask an administrator to add you to a project. Its NAS directory will appear here.</p>
-                  </div>
-                ) : (
-                  <div className="path-list">
-                    {profileProjects.map((p) => {
-                      const key = `me|${p._id}`;
-                      return (
-                        <article className="path-row" key={p._id}>
-                          <div className="path-row-head">
+                <div className="path-list">
+                  <article className="path-row">
+                    <div className="path-row-head">
+                      <b>Personal NAS folder</b>
+                      {profileDirectory.updatedAt && (
+                        <small className="muted">
+                          Updated {new Date(profileDirectory.updatedAt).toLocaleDateString()}
+                        </small>
+                      )}
+                    </div>
+                    {renderPathControl("me", profileDirectory.path, (value) =>
+                      api("/profile/directory", {
+                        method: "PUT",
+                        body: JSON.stringify({ path: value })
+                      })
+                    )}
+                  </article>
+                  <div className="directory-projects">
+                    <small>
+                      Assigned projects <span className="count">{profileProjects.length}</span>
+                    </small>
+                    {profileProjects.length === 0 ? (
+                      <span className="muted">
+                        No projects assigned yet. Ask an administrator to add you to a project.
+                      </span>
+                    ) : (
+                      <div className="member-list">
+                        {profileProjects.map((p) => (
+                          <span className="member-chip" key={p._id}>
                             <span className="project-number">{p.projectNumber}</span>
-                            <b>{p.title}</b>
-                          </div>
-                          {renderPathControl(key, p.path, (value) =>
-                            api(`/profile/projects/${p._id}/path`, {
-                              method: "PUT",
-                              body: JSON.stringify({ path: value })
-                            })
-                          )}
-                        </article>
-                      );
-                    })}
+                            {p.title}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
               </section>
             </div>
           </>
@@ -2587,8 +2587,8 @@ export default function App() {
                     <span className="count">{directories.length}</span>
                   </h3>
                   <p>
-                    Keep a NAS folder path for each person on each project. Several people can work on the same
-                    project, each with their own path.
+                    Each person has one NAS folder path for all of their projects. Several people can work on
+                    the same project; filter by person or project ID to find their directory.
                   </p>
                 </div>
                 <button className="btn btn-ghost btn-sm" onClick={() => setTab("projects")}>
@@ -2643,8 +2643,7 @@ export default function App() {
                 )}
               </div>
               <p className="muted small-note">
-                {filteredDirectories.length} of {directories.length} person-project row
-                {directories.length === 1 ? "" : "s"} shown.
+                {filteredDirectories.length} of {directories.length} people shown.
               </p>
             </section>
 
@@ -2654,61 +2653,77 @@ export default function App() {
                   <span className="empty-icon">
                     <HardDrive size={26} />
                   </span>
-                  <b>No project memberships yet</b>
-                  <p>Open Projects to create a project and assign the people who work on it.</p>
+                  <b>No people found</b>
+                  <p>Create accounts in Employee management to manage their NAS directories.</p>
                 </div>
               </section>
-            ) : directoryGroups.length === 0 ? (
+            ) : filteredDirectories.length === 0 ? (
               <section className="card">
                 <div className="empty-state small">
-                  <b>No project directories match your filters</b>
+                  <b>No NAS directories match your filters</b>
                   <p>Try another person, project ID or search term.</p>
                 </div>
               </section>
             ) : (
               <div className="directory-groups">
-                {directoryGroups.map((group) => (
-                  <section className="card directory-person-card" key={group.user._id}>
-                    <div className="directory-person-head">
-                      <div className="avatar soft small">{initials(group.user.name)}</div>
-                      <div className="directory-person-info">
-                        <b>
-                          {group.user.name}
-                          {!group.user.active && <span className="tag inactive">Inactive</span>}
-                        </b>
-                        <small>
-                          {group.user.email || "No email"} · {group.user.department}
-                        </small>
+                {filteredDirectories.map((row) => {
+                  const key = `admin|${row.user._id}`;
+                  return (
+                    <section className="card directory-person-card" key={row.user._id}>
+                      <div className="directory-person-head">
+                        <div className="avatar soft small">{initials(row.user.name)}</div>
+                        <div className="directory-person-info">
+                          <b>
+                            {row.user.name}
+                            {!row.user.active && <span className="tag inactive">Inactive</span>}
+                          </b>
+                          <small>
+                            {row.user.email || "No email"} · {row.user.department}
+                          </small>
+                        </div>
+                        <span className="count">
+                          {row.projects.length} project{row.projects.length === 1 ? "" : "s"}
+                        </span>
                       </div>
-                      <span className="count">
-                        {group.rows.length} project{group.rows.length === 1 ? "" : "s"}
-                      </span>
-                    </div>
-                    <div className="directory-rows">
-                      {group.rows.map((row) => {
-                        const key = `admin|${row.user._id}|${row.project._id}`;
-                        return (
-                          <article className="directory-row" key={key}>
-                            <div className="directory-project">
-                              <span className="project-number">{row.project.projectNumber}</span>
-                              <b>{row.project.title}</b>
-                            </div>
-                            {renderPathControl(key, row.path, (value) =>
-                              api("/projects/directories", {
-                                method: "PUT",
-                                body: JSON.stringify({
-                                  userId: row.user._id,
-                                  projectId: row.project._id,
-                                  path: value
-                                })
-                              })
+                      <div className="directory-rows">
+                        <article className="path-row">
+                          <div className="path-row-head">
+                            <b>Personal NAS directory</b>
+                            {row.updatedAt && (
+                              <small className="muted">
+                                Updated {new Date(row.updatedAt).toLocaleDateString()}
+                              </small>
                             )}
-                          </article>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))}
+                          </div>
+                          {renderPathControl(key, row.path, (value) =>
+                            api("/projects/directories", {
+                              method: "PUT",
+                              body: JSON.stringify({
+                                userId: row.user._id,
+                                path: value
+                              })
+                            })
+                          )}
+                        </article>
+                        <div className="directory-projects">
+                          <small>Assigned projects</small>
+                          {row.projects.length === 0 ? (
+                            <span className="muted">No projects assigned</span>
+                          ) : (
+                            <div className="member-list">
+                              {row.projects.map((project) => (
+                                <span className="member-chip" key={project._id}>
+                                  <span className="project-number">{project.projectNumber}</span>
+                                  {project.title}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </section>
+                  );
+                })}
               </div>
             )}
           </>
@@ -2869,7 +2884,7 @@ export default function App() {
                     <b>{editProjectId ? "Edit project" : "New project"}</b>
                     <span>
                       {editProjectId
-                        ? "Update project details or change who works on it. Removing a person also clears their saved NAS path for this project."
+                        ? "Update project details or change who works on it."
                         : "Choose the people who should be associated with this project."}
                     </span>
                   </div>

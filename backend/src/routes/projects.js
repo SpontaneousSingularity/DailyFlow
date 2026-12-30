@@ -1,7 +1,6 @@
 import { Router } from "express";
 import mongoose from "mongoose";
 import Project from "../models/Project.js";
-import ProjectDirectory from "../models/ProjectDirectory.js";
 import User from "../models/User.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
@@ -40,15 +39,17 @@ r.get(
   "/directories",
   allow("admin"),
   asyncHandler(async (req, res) => {
-    const [projects, directories] = await Promise.all([
+    const [people, projects] = await Promise.all([
+      User.find()
+        .select("name email department active nasPath nasPathUpdatedAt")
+        .sort("name")
+        .lean(),
       Project.find({ active: true })
         .select("projectNumber title people")
-        .populate("people", "name email department active")
         .sort("projectNumber")
-        .lean(),
-      ProjectDirectory.find().select("user project path updatedAt").lean()
+        .lean()
     ]);
-    const allRows = buildDirectoryRows({ projects, directories });
+    const allRows = buildDirectoryRows({ users: people, projects });
     const rows = filterDirectoryRows(allRows, {
       userId: typeof req.query.userId === "string" ? req.query.userId : "",
       projectId: typeof req.query.projectId === "string" ? req.query.projectId : "",
@@ -63,59 +64,33 @@ r.put(
   allow("admin"),
   asyncHandler(async (req, res) => {
     const userId = String(req.body?.userId || "").trim();
-    const projectId = String(req.body?.projectId || "").trim();
-    if (!mongoose.isValidObjectId(userId) || !mongoose.isValidObjectId(projectId)) {
-      return res.status(400).json({ message: "Select a valid person and project." });
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(400).json({ message: "Select a valid person." });
     }
     const parsed = normalizeDirectoryPath(req.body?.path);
     if (parsed.error) return res.status(400).json({ message: parsed.error });
 
-    const [person, project] = await Promise.all([
-      User.findById(userId).select("_id name").lean(),
-      Project.findOne({ _id: projectId, active: true }).select("_id projectNumber title people").lean()
-    ]);
-    if (!person) return res.status(404).json({ message: "Person not found." });
-    if (!project) return res.status(404).json({ message: "Active project not found." });
-    const isMember = (project.people || []).some((id) => String(id) === userId);
-    if (!isMember) {
-      return res.status(400).json({ message: "Assign this person to the project before saving a NAS path." });
-    }
-
-    const key = { user: person._id, project: project._id };
-    if (!parsed.value) {
-      await ProjectDirectory.deleteOne(key);
-      logActivity("Project directory path cleared", {
-        userId: String(req.user._id),
-        targetUserId: String(person._id),
-        projectId: String(project._id),
-        projectNumber: project.projectNumber
-      });
-      return res.json({
-        directory: {
-          user: String(person._id),
-          project: String(project._id),
-          path: ""
+    const person = await User.findByIdAndUpdate(
+      userId,
+      {
+        $set: {
+          nasPath: parsed.value,
+          nasPathUpdatedAt: parsed.value ? new Date() : null
         }
-      });
-    }
+      },
+      { new: true }
+    ).select("_id name nasPath nasPathUpdatedAt");
+    if (!person) return res.status(404).json({ message: "Person not found." });
 
-    const entry = await ProjectDirectory.findOneAndUpdate(
-      key,
-      { $set: { path: parsed.value, updatedBy: req.user._id } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-    logActivity("Project directory path updated", {
+    logActivity(parsed.value ? "NAS directory path updated" : "NAS directory path cleared", {
       userId: String(req.user._id),
-      targetUserId: String(person._id),
-      projectId: String(project._id),
-      projectNumber: project.projectNumber
+      targetUserId: String(person._id)
     });
     res.json({
       directory: {
         user: String(person._id),
-        project: String(project._id),
-        path: entry.path,
-        updatedAt: entry.updatedAt
+        path: person.nasPath || "",
+        updatedAt: person.nasPathUpdatedAt || null
       }
     });
   })
@@ -155,7 +130,6 @@ r.patch(
   asyncHandler(async (req, res) => {
     const p = await Project.findById(req.params.id);
     if (!p) return res.sendStatus(404);
-    let peopleChanged = false;
 
     if (req.body.title !== undefined) {
       const title = String(req.body.title).trim();
@@ -169,15 +143,11 @@ r.patch(
     }
     if (Array.isArray(req.body.people)) {
       p.people = cleanPersonIds(req.body.people);
-      peopleChanged = true;
     }
     if (req.body.active !== undefined) p.active = !!req.body.active;
 
     try {
       await p.save();
-      if (peopleChanged) {
-        await ProjectDirectory.deleteMany({ project: p._id, user: { $nin: p.people } });
-      }
       await p.populate("people", "name department");
       logActivity("Project updated", { userId: String(req.user._id), projectId: String(p._id) });
       res.json({ project: p });
