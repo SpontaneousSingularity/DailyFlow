@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Bell,
+  BookmarkPlus,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -74,8 +75,10 @@ const blankProject = { projectNumber: "", title: "", people: [] };
 
 const TAB_META = {
   plan: { title: "Daily plan", subtitle: "Plan and review your work for the selected day." },
-  requests: { title: "Work requests", subtitle: "Requests from colleagues to add tasks to your sheet." },
-  notifications: { title: "Notifications", subtitle: "Department announcements and task assignments." },
+  inbox: {
+    title: "Notifications & requests",
+    subtitle: "Work requests, department announcements and task assignments in one place."
+  },
   sheet: { title: "Sheet dashboard", subtitle: "Review and maintain any employee's planning sheet." },
   employees: { title: "Employee management", subtitle: "Create accounts, assign roles and manage access." },
   projects: { title: "Project directory", subtitle: "Project numbers, titles and the people involved." },
@@ -442,6 +445,11 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [suggestions, setSuggestions] = useState([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [templates, setTemplates] = useState([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesVersion, setTemplatesVersion] = useState(0);
+  const [templateSaving, setTemplateSaving] = useState(false);
+  const [templateBusy, setTemplateBusy] = useState(null);
   const [suggestionOpen, setSuggestionOpen] = useState(false);
   const [suggestionIndex, setSuggestionIndex] = useState(-1);
   const [suggestionsVersion, setSuggestionsVersion] = useState(0);
@@ -487,6 +495,8 @@ export default function App() {
   const selectablePeople = directoryUsers.filter((u) => String(u._id) !== String(taskOwnerId));
   const selectedCoworker = directoryUsers.find((u) => String(u._id) === String(form.withUserId));
   const pendingIncoming = (requestsData.incoming || []).filter((request) => request.status === "Pending");
+  const unreadNotifications = notifications.filter((n) => !n.readAt).length;
+  const inboxBadge = pendingIncoming.length + unreadNotifications;
 
   function notify(type, text) {
     setFlash({ type, text });
@@ -658,15 +668,45 @@ export default function App() {
 
   useEffect(() => {
     if (!token) return;
-    const refreshRequests = () => {
-      api("/requests")
-        .then((res) => setRequestsData(res || { incoming: [], outgoing: [] }))
+    const refreshInbox = () => {
+      Promise.all([api("/requests"), api("/notifications")])
+        .then(([requestRes, notificationRes]) => {
+          setRequestsData(requestRes || { incoming: [], outgoing: [] });
+          setNotifications(notificationRes?.notifications || []);
+        })
         .catch(() => {});
     };
-    refreshRequests();
-    const timer = setInterval(refreshRequests, 60000);
+    refreshInbox();
+    const timer = setInterval(refreshInbox, 60000);
     return () => clearInterval(timer);
-  }, [token, tab]);
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) {
+      setTemplates([]);
+      setTemplatesLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setTemplatesLoading(true);
+    api("/task-templates")
+      .then((res) => {
+        if (!cancelled) setTemplates(res.templates || []);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setTemplates([]);
+          if (e.status !== 401) notify("error", e.message);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTemplatesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, templatesVersion]);
 
   useEffect(() => {
     if (!token || !suggestionOwnerId) {
@@ -703,14 +743,61 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, admin, suggestionOwnerId, form.category, suggestionsVersion]);
 
+  const filteredTemplates = useMemo(() => {
+    const q = form.title.trim().toLowerCase();
+    const list = q ? templates.filter((t) => t.title.toLowerCase().includes(q)) : templates;
+    return list.slice(0, 6);
+  }, [templates, form.title]);
+
   const filteredSuggestions = useMemo(() => {
     const q = form.title.trim().toLowerCase();
     const list = q ? suggestions.filter((s) => s.title.toLowerCase().includes(q)) : suggestions;
     return list.slice(0, 8);
   }, [suggestions, form.title]);
 
-  function chooseSuggestion(title) {
-    setForm((prev) => ({ ...prev, title }));
+  const suggestionOptions = useMemo(
+    () => [
+      ...filteredTemplates.map((template) => ({ kind: "template", template })),
+      ...filteredSuggestions.map((suggestion) => ({ kind: "history", title: suggestion.title }))
+    ],
+    [filteredTemplates, filteredSuggestions]
+  );
+
+  function applyTemplate(template) {
+    const rawProject = template.project?._id || template.project || "";
+    const project = projects.some((p) => String(p._id) === String(rawProject)) ? String(rawProject) : "";
+    const rawWithUser = template.withUser?._id || template.withUser || "";
+    const withUserId = selectablePeople.some((u) => String(u._id) === String(rawWithUser))
+      ? String(rawWithUser)
+      : "";
+    const startTime = toTimeInput(template.startTime);
+    const endTime = toTimeInput(template.endTime);
+    const storedMinutes = Number(template.plannedMinutes);
+    const minutes =
+      durationMinutes(startTime, endTime) ??
+      (Number.isInteger(storedMinutes) && storedMinutes >= 1 && storedMinutes <= 1440 ? storedMinutes : 30);
+    setForm({
+      title: template.title || "",
+      category: CATEGORIES.includes(template.category) ? template.category : "Assignment",
+      plannedMinutes: minutes,
+      startTime,
+      endTime,
+      withPeople: template.withPeople || "",
+      withUserId,
+      project,
+      status: STATUSES.includes(template.status) ? template.status : "Planned"
+    });
+    setSuggestionOpen(false);
+    setSuggestionIndex(-1);
+  }
+
+  function chooseSuggestionOption(option) {
+    if (!option) return;
+    if (option.kind === "template") {
+      applyTemplate(option.template);
+      return;
+    }
+    setForm((prev) => ({ ...prev, title: option.title }));
     setSuggestionOpen(false);
     setSuggestionIndex(-1);
   }
@@ -719,20 +806,20 @@ export default function App() {
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setSuggestionOpen(true);
-      if (filteredSuggestions.length) {
-        setSuggestionIndex((i) => (i + 1) % filteredSuggestions.length);
+      if (suggestionOptions.length) {
+        setSuggestionIndex((i) => (i + 1) % suggestionOptions.length);
       }
       return;
     }
     if (e.key === "ArrowUp") {
-      if (!suggestionOpen || !filteredSuggestions.length) return;
+      if (!suggestionOpen || !suggestionOptions.length) return;
       e.preventDefault();
-      setSuggestionIndex((i) => (i <= 0 ? filteredSuggestions.length - 1 : i - 1));
+      setSuggestionIndex((i) => (i <= 0 ? suggestionOptions.length - 1 : i - 1));
       return;
     }
-    if (e.key === "Enter" && suggestionOpen && suggestionIndex >= 0 && filteredSuggestions[suggestionIndex]) {
+    if (e.key === "Enter" && suggestionOpen && suggestionIndex >= 0 && suggestionOptions[suggestionIndex]) {
       e.preventDefault();
-      chooseSuggestion(filteredSuggestions[suggestionIndex].title);
+      chooseSuggestionOption(suggestionOptions[suggestionIndex]);
       return;
     }
     if (e.key === "Escape") {
@@ -777,6 +864,10 @@ export default function App() {
     setTab("plan");
     setSuggestions([]);
     setSuggestionsLoading(false);
+    setTemplates([]);
+    setTemplatesLoading(false);
+    setTemplateSaving(false);
+    setTemplateBusy(null);
     setSuggestionOpen(false);
   }
 
@@ -891,6 +982,65 @@ export default function App() {
       notify("error", e.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function saveTemplate() {
+    const title = form.title.trim();
+    if (!title) {
+      notify("error", "Enter task detail before saving a template.");
+      return;
+    }
+    if (timeRangeInvalid) {
+      notify("error", "End time must be after start time.");
+      return;
+    }
+    const calculatedMinutes = durationMinutes(form.startTime, form.endTime);
+    const minutes = Number(calculatedMinutes ?? form.plannedMinutes);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+      notify("error", "Planned minutes must be a whole number from 1 to 1440.");
+      return;
+    }
+    const withUserId = String(form.withUserId || "").startsWith("department:") ? "" : form.withUserId || "";
+    setTemplateSaving(true);
+    try {
+      const res = await api("/task-templates", {
+        method: "POST",
+        body: JSON.stringify({
+          ...form,
+          title,
+          plannedMinutes: minutes,
+          withUserId,
+          project: form.project || ""
+        })
+      });
+      setTemplatesVersion((v) => v + 1);
+      notify(
+        "success",
+        res?.updated
+          ? `Template "${title}" updated. It will appear in task detail suggestions.`
+          : `Template "${title}" saved. It will appear in task detail suggestions.`
+      );
+    } catch (e) {
+      notify("error", e.message);
+    } finally {
+      setTemplateSaving(false);
+    }
+  }
+
+  async function removeTemplate(template) {
+    if (!confirm(`Delete template "${template.title}"?`)) return;
+    setTemplateBusy(template._id);
+    try {
+      await api(`/task-templates/${template._id}`, { method: "DELETE" });
+      setTemplates((current) => current.filter((item) => item._id !== template._id));
+      setSuggestionIndex(-1);
+      setTemplatesVersion((v) => v + 1);
+      notify("success", "Template deleted.");
+    } catch (e) {
+      notify("error", e.message);
+    } finally {
+      setTemplateBusy(null);
     }
   }
 
@@ -1536,16 +1686,16 @@ export default function App() {
           reportType === "daily" ? 1 : reportType === "weekly" ? 7 : 30
         } day${reportType === "daily" ? "" : "s"}`;
   const topbarSubtitle =
-    tab === "requests"
-      ? "Incoming and sent collaboration requests"
+    tab === "inbox"
+      ? "Work requests, notifications and sent requests in one place"
       : tab === "profile"
         ? "Account details, password and personal NAS directory"
         : tab === "directories"
           ? "One NAS directory per person, searchable by person and project"
           : formatLongDate(date);
   const topbarEyebrow =
-    tab === "requests"
-      ? "COLLABORATION"
+    tab === "inbox"
+      ? "INBOX"
       : tab === "profile"
         ? "ACCOUNT"
         : tab === "directories"
@@ -1663,8 +1813,7 @@ export default function App() {
         <nav className="side-nav" aria-label="Main navigation">
           <p className="nav-label">Workspace</p>
           {navButton("plan", "Daily plan", ClipboardList)}
-          {navButton("requests", "Requests", Bell, pendingIncoming.length || null)}
-          {navButton("notifications", "Notifications", Bell, notifications.filter((n) => !n.readAt).length || null)}
+          {navButton("inbox", "Inbox", Bell, inboxBadge || null)}
           {navButton("projects", "Projects", FolderKanban, projects.length || null)}
           {canOversee && navButton("overview", "Management overview", BarChart3)}
           {admin && (
@@ -1829,7 +1978,7 @@ export default function App() {
                   </b>
                   <p>Accept a request to add its task to your sheet automatically.</p>
                 </div>
-                <button className="btn btn-primary btn-sm" onClick={() => setTab("requests")}>
+                <button className="btn btn-primary btn-sm" onClick={() => setTab("inbox")}>
                   Review requests <ArrowUpRight size={15} />
                 </button>
               </section>
@@ -2047,8 +2196,8 @@ export default function App() {
                       {admin
                         ? filterUser
                           ? `Entering data for ${users.find((u) => u._id === filterUser)?.name || "selected employee"}.`
-                          : "Select an employee sheet first."
-                        : "Start typing to see suggestions from your past tasks."}
+                          : "Select an employee sheet to see their past tasks; saved templates are still available."
+                        : "Start typing to reuse a saved template or a past task."}
                     </p>
                   </div>
                 </div>
@@ -2086,7 +2235,7 @@ export default function App() {
                 >
                   <div className="field span-2 task-detail-field">
                     <span>
-                      Task detail <i>past tasks for this category</i>
+                      Task detail <i>saved templates &amp; past tasks</i>
                     </span>
                     <div className="suggestion-wrap">
                       <input
@@ -2094,10 +2243,10 @@ export default function App() {
                         autoComplete="off"
                         role="combobox"
                         aria-autocomplete="list"
-                        aria-expanded={suggestionOpen && Boolean(suggestionOwnerId)}
+                        aria-expanded={suggestionOpen}
                         aria-controls="task-detail-suggestions"
                         aria-activedescendant={
-                          suggestionIndex >= 0 && filteredSuggestions[suggestionIndex]
+                          suggestionIndex >= 0 && suggestionOptions[suggestionIndex]
                             ? `task-detail-option-${suggestionIndex}`
                             : undefined
                         }
@@ -2114,54 +2263,117 @@ export default function App() {
                         onBlur={() => setSuggestionOpen(false)}
                         required
                       />
-                      {suggestionsLoading && (
+                      {(suggestionsLoading || templatesLoading) && (
                         <Loader2 size={15} className="spin suggestion-spinner" aria-hidden="true" />
                       )}
-                      {suggestionOpen && suggestionOwnerId && (
+                      {suggestionOpen && (
                         <div className="suggestion-menu" id="task-detail-suggestions" role="listbox">
-                          {suggestionsLoading && suggestions.length === 0 && (
+                          {(suggestionsLoading || templatesLoading) && suggestionOptions.length === 0 && (
                             <div className="suggestion-state">
-                              <Loader2 size={14} className="spin" /> Loading past task details…
+                              <Loader2 size={14} className="spin" /> Loading templates and past task details…
                             </div>
                           )}
-                          {!suggestionsLoading && filteredSuggestions.length === 0 && (
+                          {!suggestionsLoading && !templatesLoading && suggestionOptions.length === 0 && (
                             <div className="suggestion-state">
-                              {suggestions.length === 0
-                                ? `No past ${form.category} tasks${admin ? " for this employee" : ""} yet.`
-                                : `No past ${form.category} details match. New text will be saved for next time.`}
+                              {suggestionOwnerId
+                                ? `No saved templates or past ${form.category} tasks${
+                                    admin ? " for this employee" : ""
+                                  } yet. Save this task as a template to reuse it next time.`
+                                : "No saved templates yet. Select one employee in the Employee sheet filter to see their past tasks."}
                             </div>
                           )}
-                          {!suggestionsLoading &&
-                            filteredSuggestions.map((s, idx) => (
-                              <button
-                                type="button"
-                                role="option"
-                                id={`task-detail-option-${idx}`}
-                                aria-selected={idx === suggestionIndex}
-                                key={s.title.toLowerCase()}
-                                className={`suggestion-item ${idx === suggestionIndex ? "active" : ""}`}
-                                onMouseDown={(e) => e.preventDefault()}
-                                onMouseEnter={() => setSuggestionIndex(idx)}
-                                onClick={() => chooseSuggestion(s.title)}
-                              >
-                                <span>{s.title}</span>
-                                <small>
-                                  Used {s.count}×{s.lastUsed ? ` · last ${s.lastUsed}` : ""}
-                                </small>
-                              </button>
-                            ))}
+                          {filteredTemplates.length > 0 && (
+                            <>
+                              <div className="suggestion-group-label" aria-hidden="true">
+                                Saved templates
+                              </div>
+                              {filteredTemplates.map((template, idx) => (
+                                <div
+                                  key={template._id}
+                                  className={`suggestion-row ${idx === suggestionIndex ? "active" : ""}`}
+                                  onMouseEnter={() => setSuggestionIndex(idx)}
+                                >
+                                  <button
+                                    type="button"
+                                    role="option"
+                                    id={`task-detail-option-${idx}`}
+                                    aria-selected={idx === suggestionIndex}
+                                    className="suggestion-item suggestion-template-main"
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={() => chooseSuggestionOption(suggestionOptions[idx])}
+                                  >
+                                    <span>{template.title}</span>
+                                    <small>
+                                      Template · {template.category} · {template.plannedMinutes} min
+                                    </small>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="suggestion-delete"
+                                    aria-label={`Delete template ${template.title}`}
+                                    title="Delete template"
+                                    disabled={templateBusy === template._id}
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      removeTemplate(template);
+                                    }}
+                                  >
+                                    {templateBusy === template._id ? (
+                                      <Loader2 size={13} className="spin" />
+                                    ) : (
+                                      <Trash2 size={13} />
+                                    )}
+                                  </button>
+                                </div>
+                              ))}
+                            </>
+                          )}
+                          {filteredSuggestions.length > 0 && (
+                            <>
+                              <div className="suggestion-group-label" aria-hidden="true">
+                                Past {form.category} tasks
+                              </div>
+                              {filteredSuggestions.map((s, idx) => {
+                                const optionIndex = filteredTemplates.length + idx;
+                                return (
+                                  <button
+                                    type="button"
+                                    role="option"
+                                    id={`task-detail-option-${optionIndex}`}
+                                    aria-selected={optionIndex === suggestionIndex}
+                                    key={s.title.toLowerCase()}
+                                    className={`suggestion-item ${
+                                      optionIndex === suggestionIndex ? "active" : ""
+                                    }`}
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onMouseEnter={() => setSuggestionIndex(optionIndex)}
+                                    onClick={() => chooseSuggestionOption(suggestionOptions[optionIndex])}
+                                  >
+                                    <span>{s.title}</span>
+                                    <small>
+                                      Used {s.count}×{s.lastUsed ? ` · last ${s.lastUsed}` : ""}
+                                    </small>
+                                  </button>
+                                );
+                              })}
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
                     <p className="suggestion-hint">
                       {suggestionOwnerId ? (
                         <>
-                          Suggestions come from{" "}
-                          {admin ? "the selected employee's" : "your"} past <b>{form.category}</b> tasks. New
-                          tasks are remembered for next time.
+                          Saved templates appear first, followed by{" "}
+                          {admin ? "the selected employee's" : "your"} past <b>{form.category}</b> tasks. Use{" "}
+                          <b>Save as template</b> below to reuse all task details next time.
                         </>
                       ) : (
-                        "Select one employee in the Employee sheet filter to see their past task suggestions."
+                        <>
+                          Your saved templates appear here. Select one employee in the Employee sheet filter to
+                          see their past task suggestions.
+                        </>
                       )}
                     </p>
                   </div>
@@ -2327,6 +2539,24 @@ export default function App() {
                         <Plus size={16} />
                       )}
                       {editing ? (locked ? "Save status" : "Save changes") : locked ? "Sheet locked" : "Add task"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={saveTemplate}
+                      disabled={templateSaving || saving || locked || !form.title.trim()}
+                      title={
+                        locked
+                          ? "Unlock the sheet to save task templates"
+                          : "Save these task details as a reusable template"
+                      }
+                    >
+                      {templateSaving ? (
+                        <Loader2 size={16} className="spin" />
+                      ) : (
+                        <BookmarkPlus size={16} />
+                      )}
+                      Save as template
                     </button>
                   </div>
                 </form>
@@ -2902,41 +3132,7 @@ export default function App() {
           </>
         )}
 
-        {tab === "notifications" && (
-          <section className="card">
-            <div className="section-head">
-              <div>
-                <h3><Bell size={18} /> Your notifications</h3>
-                <p>Department-wide tasks and other DailyFlow updates appear here.</p>
-              </div>
-              <button className="btn btn-ghost btn-sm" onClick={async () => {
-                try {
-                  await api("/notifications/read-all", { method: "POST" });
-                  await load();
-                } catch (e) { notify("error", e.message); }
-              }}>Mark all as read</button>
-            </div>
-            <div className="employee-table">
-              {notifications.map((n) => (
-                <div className="employee-row" key={n._id}>
-                  <div className="avatar soft"><Bell size={16} /></div>
-                  <div className="employee-info">
-                    <b>{n.title}{!n.readAt && <span className="role-badge role-manager">New</span>}</b>
-                    <small>{n.message}</small>
-                    <small>{new Date(n.createdAt).toLocaleString()}</small>
-                  </div>
-                  {!n.readAt && <button className="btn btn-ghost btn-sm" onClick={async () => {
-                    try { await api(`/notifications/${n._id}/read`, { method: "POST" }); await load(); }
-                    catch (e) { notify("error", e.message); }
-                  }}>Mark read</button>}
-                </div>
-              ))}
-              {!notifications.length && <div className="empty-state small">You have no notifications yet.</div>}
-            </div>
-          </section>
-        )}
-
-        {tab === "requests" && (
+        {tab === "inbox" && (
           <>
             <section className="card">
               <div className="section-head">
@@ -2987,6 +3183,67 @@ export default function App() {
                     <b>No pending requests.</b>
                     <p>When a colleague selects you in Working with, their task request appears here.</p>
                   </div>
+                )}
+              </div>
+            </section>
+
+            <section className="card">
+              <div className="section-head">
+                <div>
+                  <h3>
+                    <Bell size={18} /> Your notifications{" "}
+                    <span className="count">{unreadNotifications}</span>
+                  </h3>
+                  <p>Department-wide tasks and other DailyFlow updates appear here.</p>
+                </div>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  disabled={unreadNotifications === 0}
+                  onClick={async () => {
+                    try {
+                      await api("/notifications/read-all", { method: "POST" });
+                      await load();
+                    } catch (e) {
+                      notify("error", e.message);
+                    }
+                  }}
+                >
+                  Mark all as read
+                </button>
+              </div>
+              <div className="employee-table">
+                {notifications.map((n) => (
+                  <div className="employee-row" key={n._id}>
+                    <div className="avatar soft">
+                      <Bell size={16} />
+                    </div>
+                    <div className="employee-info">
+                      <b>
+                        {n.title}
+                        {!n.readAt && <span className="role-badge role-manager">New</span>}
+                      </b>
+                      <small>{n.message}</small>
+                      <small>{new Date(n.createdAt).toLocaleString()}</small>
+                    </div>
+                    {!n.readAt && (
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        onClick={async () => {
+                          try {
+                            await api(`/notifications/${n._id}/read`, { method: "POST" });
+                            await load();
+                          } catch (e) {
+                            notify("error", e.message);
+                          }
+                        }}
+                      >
+                        Mark read
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {!notifications.length && (
+                  <div className="empty-state small">You have no notifications yet.</div>
                 )}
               </div>
             </section>

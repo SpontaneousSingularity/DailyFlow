@@ -411,6 +411,62 @@ h4 {
 .suggestion-item.active small {
   color: var(--muted);
 }
+.suggestion-group-label {
+  padding: 6px 10px 3px;
+  color: var(--muted-2);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.suggestion-row {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+.suggestion-row:hover,
+.suggestion-row.active {
+  background: var(--primary-soft);
+  border-color: rgba(99, 102, 241, 0.22);
+}
+.suggestion-row .suggestion-item {
+  flex: 1;
+  min-width: 0;
+  border-color: transparent;
+  background: transparent;
+}
+.suggestion-row:hover .suggestion-item,
+.suggestion-row.active .suggestion-item {
+  background: transparent;
+  border-color: transparent;
+  color: var(--primary);
+}
+.suggestion-row:hover .suggestion-item small,
+.suggestion-row.active .suggestion-item small {
+  color: var(--muted);
+}
+.suggestion-delete {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted-2);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.suggestion-delete:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.suggestion-delete:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 .department-picker .suggestion-item {
   flex-direction: row;
   align-items: center;

@@ -265,6 +265,8 @@ Or promote via mongosh: `db.users.updateOne({ email: "user@example.com" }, { $se
 - Login with bcrypt-hashed passwords, 7-day JWT sessions (configurable) and login rate limiting
 - Roles: employee, manager, admin, CEO
 - Daily task entry with suggestions, categories, planned minutes (auto-calculated live from start/end time when both are entered), people, project and status; editing scrolls directly to the task form
+- **Save as template** stores the current task detail fields (category, minutes, times, project, status, working-with person and team notes) per user; saved templates appear first when searching the task detail next time and autofill the whole form when selected (same-title saves update the existing template, and templates can be deleted from the suggestion list)
+- Combined **Inbox** section for pending work requests, sent requests and notifications, with one badge for pending requests plus unread notifications
 - Employees see and edit only their own tasks; admins can maintain any employee's sheet
 - Lock rules: past dates locked, future dates open, today auto-locks at 10:30 IST; admin manual lock/unlock overrides. Locked sheets allow changing only task status; other task fields, add and delete are disabled
 - Admin employee management, project directory with one NAS folder path per person, project search/filter by person and project ID, CSV import/export with duplicate detection and batch undo
@@ -290,7 +292,7 @@ Or promote via mongosh: `db.users.updateOne({ email: "user@example.com" }, { $se
 cd backend
 npm test
 ```
-Unit tests cover date validation, minutes validation, lock rules, CSV escaping, import dedup keys, CEO range analytics, and project-directory path validation/filtering.
+Unit tests cover date validation, minutes validation, lock rules, CSV escaping, import dedup keys, CEO range analytics, project-directory path validation/filtering, and task-template validation/normalization.
 
 ## API overview
 | Method & path | Access | Purpose |
@@ -301,6 +303,7 @@ Unit tests cover date validation, minutes validation, lock rules, CSV escaping, 
 | `PUT /api/profile/directory` | signed-in | Set/clear own single personal NAS directory path |
 | `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/:id` | signed-in | Task listing and CRUD (scoped by role) |
 | `POST /api/tasks/lock/:date`, `POST /api/tasks/unlock/:date` | admin | Manual sheet lock override |
+| `GET/POST /api/task-templates`, `DELETE /api/task-templates/:id` | signed-in | Own reusable task templates (upsert by task title, selectable/autofill in task detail) |
 | `GET /api/users`, `POST /api/users`, `PATCH /api/users/:id` | admin | Employee accounts (including admin password reset) |
 | `GET/POST /api/projects`, `PATCH /api/projects/:id` | signed-in / admin | Project directory |
 | `GET /api/projects/directories?userId=&projectId=&q=` | admin | One NAS directory per person with person/project filters |
@@ -332,4 +335,4 @@ Unit tests cover date validation, minutes validation, lock rules, CSV escaping, 
 - Existing department names found on user records are automatically imported into the department list when it is loaded; existing employee assignments are retained.
 - Admins select a department from the dropdown when creating an employee and can change it later using Edit.
 - In task creation, admins can select a department under **Working with → Assign to entire department**. DailyFlow creates a task entry for each active member of that department and sends each member an in-app notification.
-- Employees can view these alerts in **Notifications**. No email notification is sent by this feature.
+- Employees can view these alerts, along with work requests, in the combined **Inbox** (**Notifications & requests**) section. No email notification is sent by this feature.
