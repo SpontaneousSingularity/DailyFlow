@@ -264,9 +264,9 @@ Or promote via mongosh: `db.users.updateOne({ email: "user@example.com" }, { $se
 - Modern, responsive UI with light/dark themes, date navigation, KPI cards and progress overview
 - Login with bcrypt-hashed passwords, 7-day JWT sessions (configurable) and login rate limiting
 - Roles: employee, manager, admin, CEO
-- Daily task entry with suggestions, categories, planned minutes, optional start/end time, people, project and status
+- Daily task entry with suggestions, categories, planned minutes (auto-calculated live from start/end time when both are entered), people, project and status; editing scrolls directly to the task form
 - Employees see and edit only their own tasks; admins can maintain any employee's sheet
-- Lock rules: past dates locked, future dates open, today auto-locks at 10:30 IST; admin manual lock/unlock overrides
+- Lock rules: past dates locked, future dates open, today auto-locks at 10:30 IST; admin manual lock/unlock overrides. Locked sheets allow changing only task status; other task fields, add and delete are disabled
 - Admin employee management, project directory with one NAS folder path per person, project search/filter by person and project ID, CSV import/export with duplicate detection and batch undo
 - Personal profile for every user with account details, self-service login password reset, and a single copyable/editable NAS folder path
 - CEO-only AI-assisted PDF executive briefs (`/api/reports/ceo.pdf`) for daily, weekly (past 7 days), monthly (past 30 days) or custom date ranges, aggregating participation, category/department percentages and actionable insights across every day in the period

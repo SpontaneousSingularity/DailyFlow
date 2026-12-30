@@ -276,10 +276,14 @@ h4 {
   background: var(--surface-2);
   border-color: var(--border-strong);
 }
-.icon-btn.danger:hover {
+.icon-btn.danger:hover:not(:disabled) {
   color: var(--danger);
   background: var(--danger-soft);
   border-color: transparent;
+}
+.icon-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 .icon-btn.ghost-light {
   background: rgba(255, 255, 255, 0.06);
@@ -1443,6 +1447,37 @@ h4 {
 .task-form .span-2 {
   grid-column: span 2;
 }
+.task-form.is-locked .field {
+  opacity: 0.55;
+}
+.task-form.is-locked .field input,
+.task-form.is-locked .field select {
+  cursor: not-allowed;
+  background: var(--surface-3);
+}
+.task-form.is-locked.is-status-only .field.status-field {
+  opacity: 1;
+}
+.task-form.is-locked.is-status-only .field.status-field select {
+  cursor: pointer;
+  background: var(--surface);
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+}
+.field input.auto-calc {
+  background: var(--surface-3);
+  color: var(--text-2);
+  cursor: default;
+}
+.calc-hint {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.calc-hint.error {
+  color: var(--danger);
+}
 .form-actions {
   display: flex;
   gap: 10px;
@@ -1484,6 +1519,20 @@ h4 {
 .form-banner span {
   font-size: 11.5px;
   color: var(--muted);
+}
+.lock-banner {
+  margin-bottom: 14px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+.lock-banner b {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.lock-banner span {
+  color: var(--text-2);
 }
 
 .progress-wrap {

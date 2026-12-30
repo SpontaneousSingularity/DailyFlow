@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -138,6 +138,19 @@ function toTimeInput(value) {
     return `${String(hour).padStart(2, "0")}:${minute}`;
   }
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : "";
+}
+
+/** Returns minutes between two HH:MM values when end is after start, otherwise null. */
+function durationMinutes(startTime, endTime) {
+  const start = toTimeInput(startTime);
+  const end = toTimeInput(endTime);
+  if (!start || !end) return null;
+  const toMinutes = (value) => {
+    const [hours, minutes] = value.split(":").map(Number);
+    return hours * 60 + minutes;
+  };
+  const diff = toMinutes(end) - toMinutes(start);
+  return diff > 0 ? diff : null;
 }
 
 function parseCSV(text) {
@@ -395,6 +408,7 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const workspaceRef = useRef(null);
 
   const [theme, setTheme] = useState(() => localStorage.getItem("dailyflow_theme") || "light");
   const [navOpen, setNavOpen] = useState(false);
@@ -759,6 +773,24 @@ export default function App() {
     }
   }
 
+  function updateTaskTime(field, value) {
+    setForm((current) => {
+      const next = { ...current, [field]: value };
+      const calculated = durationMinutes(next.startTime, next.endTime);
+      if (calculated !== null) next.plannedMinutes = calculated;
+      return next;
+    });
+  }
+
+  function scrollToTaskForm() {
+    requestAnimationFrame(() => {
+      const anchor = workspaceRef.current;
+      if (!anchor) return;
+      const top = anchor.getBoundingClientRect().top + window.scrollY - 12;
+      window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    });
+  }
+
   function startEdit(t) {
     const primaryWith = t.withUsers?.[0];
     setEditing(t._id);
@@ -775,13 +807,14 @@ export default function App() {
       project: t.project?._id || "",
       status: t.status || "Planned"
     });
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    scrollToTaskForm();
   }
 
   async function saveTask(e) {
     e.preventDefault();
     const departmentTarget = admin && String(form.withUserId || "").startsWith("department:");
-    if (admin && !filterUser && !departmentTarget) {
+    const statusOnly = locked && Boolean(editing);
+    if (admin && !filterUser && !editing && !departmentTarget) {
       notify("error", "Select an employee or choose a department in Working with.");
       return;
     }
@@ -789,24 +822,35 @@ export default function App() {
       notify("error", "Department-wide assignment is available when creating a new task. Edit each employee's task individually.");
       return;
     }
+    if (locked && !editing) {
+      notify("error", "This sheet is locked. Unlock it before adding tasks.");
+      return;
+    }
+    if (!statusOnly && timeRangeInvalid) {
+      notify("error", "End time must be after start time.");
+      return;
+    }
     setSaving(true);
     try {
-      const body = {
-        ...form,
-        plannedMinutes: Number(form.plannedMinutes),
-        date,
-        ...(admin && !departmentTarget ? { userId: filterUser } : {}),
-        ...(departmentTarget ? {
-          departmentId: form.withUserId.slice("department:".length),
-          departmentName: departments.find((d) => String(d._id) === form.withUserId.slice("department:".length))?.name
-        } : {})
-      };
+      const calculatedMinutes = durationMinutes(form.startTime, form.endTime);
+      const body = statusOnly
+        ? { status: form.status }
+        : {
+            ...form,
+            plannedMinutes: Number(calculatedMinutes ?? form.plannedMinutes),
+            date,
+            ...(admin && !departmentTarget && (filterUser || !editing) ? { userId: filterUser } : {}),
+            ...(departmentTarget ? {
+              departmentId: form.withUserId.slice("department:".length),
+              departmentName: departments.find((d) => String(d._id) === form.withUserId.slice("department:".length))?.name
+            } : {})
+          };
       const response = editing
         ? await api(`/tasks/${editing}`, { method: "PATCH", body: JSON.stringify(body) })
         : await api("/tasks", { method: "POST", body: JSON.stringify(body) });
       let message = response?.departmentWide
         ? `Task assigned to ${response.assignedCount} active employees in ${response.department}.`
-        : editing ? "Task updated." : "Task added.";
+        : statusOnly ? "Task status updated." : editing ? "Task updated." : "Task added.";
       if (response?.requestSent) {
         message += ` Request sent to ${response.requestedWith?.name || "the selected person"}.`;
       }
@@ -1441,6 +1485,8 @@ export default function App() {
 
   const meta = TAB_META[tab] || TAB_META.plan;
   const lockReason = lockInfo?.reason;
+  const autoPlannedMinutes = durationMinutes(form.startTime, form.endTime);
+  const timeRangeInvalid = Boolean(form.startTime && form.endTime && autoPlannedMinutes === null);
   const dateIsToday = date === today();
   const activeReportRange = reportRange(reportType, date, reportStart, reportEnd);
   const customReportDays = reportType === "custom" ? daySpan(reportStart, reportEnd) : 0;
@@ -1705,7 +1751,13 @@ export default function App() {
                 {locked ? <LockKeyhole size={16} /> : <Unlock size={16} />}
                 <div>
                   <b>{locked ? "Sheet locked" : "Open for editing"}</b>
-                  <small>{lockReason || (locked ? "Unlock to make changes" : "Changes are allowed")}</small>
+                  <small>
+                    {locked
+                      ? lockReason
+                        ? `${lockReason} · Only task status can be changed`
+                        : "Only task status can be changed"
+                      : "Changes are allowed"}
+                  </small>
                 </div>
               </div>
             </section>
@@ -1928,7 +1980,7 @@ export default function App() {
               </div>
             </section>
 
-            <div className="workspace-grid">
+            <div className="workspace-grid" ref={workspaceRef}>
               <section className="card form-card">
                 <div className="section-head tight">
                   <div>
@@ -1946,9 +1998,19 @@ export default function App() {
                   </div>
                 </div>
 
+                {locked && !editing && (
+                  <div className="form-banner lock-banner">
+                    <b>
+                      <LockKeyhole size={15} /> Sheet locked
+                    </b>
+                    <span>New tasks are disabled. Use Edit on an existing task to change only its status.</span>
+                  </div>
+                )}
+
                 {editing && (
                   <div className="edit-banner">
-                    <Edit3 size={14} /> Editing an existing task
+                    {locked ? <LockKeyhole size={14} /> : <Edit3 size={14} />}
+                    {locked ? "Sheet locked — only task status can be changed" : "Editing an existing task"}
                     <button
                       type="button"
                       onClick={() => {
@@ -1961,7 +2023,12 @@ export default function App() {
                   </div>
                 )}
 
-                <form className="task-form" onSubmit={saveTask}>
+                <form
+                  className={`task-form ${locked ? "is-locked" : ""} ${
+                    locked && editing ? "is-status-only" : ""
+                  }`}
+                  onSubmit={saveTask}
+                >
                   <div className="field span-2 task-detail-field">
                     <span>
                       Task detail <i>past tasks for this category</i>
@@ -1981,6 +2048,7 @@ export default function App() {
                         }
                         placeholder="What are you working on?"
                         value={form.title}
+                        disabled={locked}
                         onFocus={() => setSuggestionOpen(true)}
                         onChange={(e) => {
                           setForm({ ...form, title: e.target.value });
@@ -2047,6 +2115,7 @@ export default function App() {
                     <span>Category</span>
                     <select
                       value={form.category}
+                      disabled={locked}
                       onChange={(e) => {
                         setForm({ ...form, category: e.target.value });
                         setSuggestions([]);
@@ -2061,20 +2130,37 @@ export default function App() {
                   </label>
 
                   <label className="field">
-                    <span>Planned minutes</span>
+                    <span>
+                      Planned minutes {autoPlannedMinutes !== null && <i>auto</i>}
+                    </span>
                     <input
                       type="number"
                       min="1"
                       max="1440"
-                      value={form.plannedMinutes}
+                      value={autoPlannedMinutes ?? form.plannedMinutes}
+                      disabled={locked}
+                      readOnly={autoPlannedMinutes !== null}
+                      className={autoPlannedMinutes !== null ? "auto-calc" : ""}
                       onChange={(e) => setForm({ ...form, plannedMinutes: e.target.value })}
                       required
                     />
+                    {autoPlannedMinutes !== null && (
+                      <small className="calc-hint">
+                        Calculated from {form.startTime} to {form.endTime}.
+                      </small>
+                    )}
+                    {timeRangeInvalid && (
+                      <small className="calc-hint error">End time must be after start time.</small>
+                    )}
                   </label>
 
-                  <label className="field">
+                  <label className="field status-field">
                     <span>Status</span>
-                    <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                    <select
+                      value={form.status}
+                      disabled={locked && !editing}
+                      onChange={(e) => setForm({ ...form, status: e.target.value })}
+                    >
                       {STATUSES.map((x) => (
                         <option key={x}>{x}</option>
                       ))}
@@ -2083,7 +2169,11 @@ export default function App() {
 
                   <label className="field">
                     <span>Project</span>
-                    <select value={form.project} onChange={(e) => setForm({ ...form, project: e.target.value })}>
+                    <select
+                      value={form.project}
+                      disabled={locked}
+                      onChange={(e) => setForm({ ...form, project: e.target.value })}
+                    >
                       <option value="">No project</option>
                       {projects.map((p) => (
                         <option key={p._id} value={p._id}>
@@ -2100,7 +2190,8 @@ export default function App() {
                     <input
                       type="time"
                       value={form.startTime}
-                      onChange={(e) => setForm({ ...form, startTime: e.target.value })}
+                      disabled={locked}
+                      onChange={(e) => updateTaskTime("startTime", e.target.value)}
                     />
                   </label>
 
@@ -2111,7 +2202,8 @@ export default function App() {
                     <input
                       type="time"
                       value={form.endTime}
-                      onChange={(e) => setForm({ ...form, endTime: e.target.value })}
+                      disabled={locked}
+                      onChange={(e) => updateTaskTime("endTime", e.target.value)}
                     />
                   </label>
 
@@ -2121,6 +2213,7 @@ export default function App() {
                     </span>
                     <select
                       value={form.withUserId}
+                      disabled={locked}
                       onChange={(e) => setForm({ ...form, withUserId: e.target.value })}
                     >
                       <option value="">No DailyFlow person</option>
@@ -2155,14 +2248,30 @@ export default function App() {
                     <input
                       placeholder="External names or team notes"
                       value={form.withPeople}
+                      disabled={locked}
                       onChange={(e) => setForm({ ...form, withPeople: e.target.value })}
                     />
                   </label>
 
                   <div className="form-actions span-2">
-                    <button className="btn btn-primary full" disabled={saving || (admin && !filterUser && !String(form.withUserId || "").startsWith("department:"))}>
-                      {saving ? <Loader2 size={16} className="spin" /> : editing ? <CheckCircle2 size={16} /> : <Plus size={16} />}
-                      {editing ? "Save changes" : "Add task"}
+                    <button
+                      className="btn btn-primary full"
+                      disabled={
+                        saving ||
+                        (locked && !editing) ||
+                        (admin && !filterUser && !editing && !String(form.withUserId || "").startsWith("department:"))
+                      }
+                    >
+                      {saving ? (
+                        <Loader2 size={16} className="spin" />
+                      ) : locked && !editing ? (
+                        <LockKeyhole size={16} />
+                      ) : editing ? (
+                        <CheckCircle2 size={16} />
+                      ) : (
+                        <Plus size={16} />
+                      )}
+                      {editing ? (locked ? "Save status" : "Save changes") : locked ? "Sheet locked" : "Add task"}
                     </button>
                   </div>
                 </form>
@@ -2242,10 +2351,19 @@ export default function App() {
                           </div>
                           <div className="task-side">
                             <span className="duration">{t.plannedMinutes} min</span>
-                            <button className="icon-btn" title="Edit task" onClick={() => startEdit(t)}>
+                            <button
+                              className="icon-btn"
+                              title={locked ? "Change task status" : "Edit task"}
+                              onClick={() => startEdit(t)}
+                            >
                               <Edit3 size={16} />
                             </button>
-                            <button className="icon-btn danger" title="Delete task" onClick={() => removeTask(t._id)}>
+                            <button
+                              className="icon-btn danger"
+                              title={locked ? "Unlock the sheet to delete tasks" : "Delete task"}
+                              onClick={() => removeTask(t._id)}
+                              disabled={locked}
+                            >
                               <Trash2 size={16} />
                             </button>
                           </div>

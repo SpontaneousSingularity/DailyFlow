@@ -61,14 +61,9 @@ r.post(
     }
 
     const lock = await SheetLock.findOne({ date: source.date });
-    if (req.user.role !== "admin" && effectiveLocked(source.date, lock)) {
+    if (effectiveLocked(source.date, lock)) {
       return res.status(423).json({
         message: `Your sheet for ${source.date} is locked, so this task cannot be added.`
-      });
-    }
-    if (req.user.role === "admin" && lock?.locked) {
-      return res.status(423).json({
-        message: `Your sheet for ${source.date} is locked. Unlock it before accepting this request.`
       });
     }
 

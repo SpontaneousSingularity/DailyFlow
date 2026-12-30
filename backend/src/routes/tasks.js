@@ -112,11 +112,8 @@ r.post(
     if (!isValidDate(date)) return res.status(400).json({ message: "Date must use YYYY-MM-DD." });
 
     const lock = await findLock(date);
-    if (req.user.role !== "admin" && effectiveLocked(date, lock)) {
-      return res.status(423).json({ message: "This planning sheet is locked." });
-    }
-    if (req.user.role === "admin" && lock?.locked) {
-      return res.status(423).json({ message: "Unlock the selected sheet before adding tasks." });
+    if (effectiveLocked(date, lock)) {
+      return res.status(423).json({ message: "This planning sheet is locked. Unlock it before adding tasks." });
     }
 
     const { title, category, startTime, endTime, withPeople, project, status } = req.body;
@@ -225,8 +222,28 @@ r.patch(
 
     const oldOwnerId = String(t.user);
     const currentLock = await findLock(t.date);
-    if (req.user.role !== "admin" && effectiveLocked(t.date, currentLock)) {
-      return res.status(423).json({ message: "Sheet is locked." });
+    const sheetLocked = effectiveLocked(t.date, currentLock);
+
+    if (sheetLocked) {
+      const payload = req.body && typeof req.body === "object" ? req.body : {};
+      const keys = Object.keys(payload).filter((key) => payload[key] !== undefined);
+      if (keys.some((key) => key !== "status")) {
+        return res.status(423).json({ message: "This planning sheet is locked. Only task status can be changed." });
+      }
+      if (payload.status === undefined) {
+        return res.status(400).json({ message: "Select a task status." });
+      }
+      if (!TASK_STATUSES.includes(payload.status)) {
+        return res.status(400).json({ message: "Invalid task status." });
+      }
+      t.status = payload.status;
+      await t.save();
+      logActivity("Task status updated", {
+        userId: String(req.user._id),
+        taskId: String(t._id),
+        date: t.date
+      });
+      return res.json({ task: t, requestSent: false, requestedWith: null });
     }
 
     const targetDate = req.body.date !== undefined ? req.body.date : t.date;
@@ -234,11 +251,8 @@ r.patch(
 
     if (targetDate !== t.date) {
       const targetLock = await findLock(targetDate);
-      if (req.user.role !== "admin" && effectiveLocked(targetDate, targetLock)) {
-        return res.status(423).json({ message: "Target sheet is locked." });
-      }
-      if (req.user.role === "admin" && targetLock?.locked) {
-        return res.status(423).json({ message: "Unlock the target sheet before moving a task." });
+      if (effectiveLocked(targetDate, targetLock)) {
+        return res.status(423).json({ message: "Target sheet is locked. Unlock it before moving a task." });
       }
       t.date = targetDate;
     }
@@ -398,8 +412,8 @@ r.delete(
     }
 
     const lock = await findLock(t.date);
-    if (req.user.role !== "admin" && effectiveLocked(t.date, lock)) {
-      return res.status(423).json({ message: "Sheet is locked." });
+    if (effectiveLocked(t.date, lock)) {
+      return res.status(423).json({ message: "This planning sheet is locked. Unlock it before deleting tasks." });
     }
 
     await WorkRequest.updateMany(
