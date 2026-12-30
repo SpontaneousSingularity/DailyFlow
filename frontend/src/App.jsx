@@ -28,6 +28,7 @@ import {
   Mail,
   Menu,
   Moon,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   Search,
@@ -409,9 +410,11 @@ export default function App() {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const workspaceRef = useRef(null);
+  const userMenuRef = useRef(null);
 
   const [theme, setTheme] = useState(() => localStorage.getItem("dailyflow_theme") || "light");
   const [navOpen, setNavOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [tab, setTab] = useState("plan");
   const [date, setDate] = useState(initialDate);
   const [tasks, setTasks] = useState([]);
@@ -553,6 +556,28 @@ export default function App() {
     window.addEventListener("dailyflow:unauthorized", onUnauthorized);
     return () => window.removeEventListener("dailyflow:unauthorized", onUnauthorized);
   }, []);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    function onPointerDown(e) {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
+        setUserMenuOpen(false);
+      }
+    }
+    function onKeyDown(e) {
+      if (e.key === "Escape") setUserMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [userMenuOpen]);
+
+  useEffect(() => {
+    if (!navOpen) setUserMenuOpen(false);
+  }, [navOpen]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -721,6 +746,7 @@ export default function App() {
     setToken(null);
     setUser(null);
     setNavOpen(false);
+    setUserMenuOpen(false);
     setTasks([]);
     setUsers([]);
     setDepartments([]);
@@ -1475,6 +1501,7 @@ export default function App() {
       onClick={() => {
         setTab(id);
         setNavOpen(false);
+        setUserMenuOpen(false);
       }}
     >
       <Icon size={18} />
@@ -1639,7 +1666,6 @@ export default function App() {
           {navButton("requests", "Requests", Bell, pendingIncoming.length || null)}
           {navButton("notifications", "Notifications", Bell, notifications.filter((n) => !n.readAt).length || null)}
           {navButton("projects", "Projects", FolderKanban, projects.length || null)}
-          {navButton("profile", "My profile", UserRound)}
           {canOversee && navButton("overview", "Management overview", BarChart3)}
           {admin && (
             <>
@@ -1662,16 +1688,45 @@ export default function App() {
           </button>
         )}
 
-        <div className="sidebar-foot">
-          <div className="avatar">{initials(user?.name)}</div>
-          <div className="user-meta">
-            <b>{user?.name}</b>
-            <small>
-              {user?.role} · {user?.department || "Company"}
-            </small>
-          </div>
-          <button className="icon-btn ghost-light" title="Sign out" onClick={logout}>
-            <LogOut size={17} />
+        <div className="sidebar-foot" ref={userMenuRef}>
+          {userMenuOpen && (
+            <div className="user-menu-popover" role="menu" aria-label="Account menu">
+              <button
+                type="button"
+                role="menuitem"
+                className="user-menu-item"
+                onClick={() => {
+                  setTab("profile");
+                  setNavOpen(false);
+                  setUserMenuOpen(false);
+                }}
+              >
+                <UserRound size={16} />
+                <span>My profile</span>
+              </button>
+              <div className="user-menu-divider" />
+              <button type="button" role="menuitem" className="user-menu-item danger" onClick={logout}>
+                <LogOut size={16} />
+                <span>Log out</span>
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className={`user-menu-trigger ${userMenuOpen ? "open" : ""}`}
+            aria-haspopup="menu"
+            aria-expanded={userMenuOpen}
+            aria-label={`Account menu for ${user?.name || "user"}`}
+            onClick={() => setUserMenuOpen((open) => !open)}
+          >
+            <div className="avatar">{initials(user?.name)}</div>
+            <div className="user-meta">
+              <b>{user?.name}</b>
+              <small>
+                {user?.role} · {user?.department || "Company"}
+              </small>
+            </div>
+            <MoreHorizontal size={17} className="user-menu-more" />
           </button>
         </div>
       </aside>
