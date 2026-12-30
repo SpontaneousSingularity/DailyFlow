@@ -2315,8 +2315,8 @@ export default function App() {
               <div>
                 <h3>Executive reporting</h3>
                 <p>
-                  The CEO Executive Brief PDF summarises participation and planned effort for the selected date. It is
-                  factual and uses planned minutes, not verified actual time.
+                  The CEO Executive Brief PDF combines participation and planned-work percentages with AI-generated,
+                  actionable insights for the selected date. Planned minutes are self-reported, not verified actual time.
                 </p>
                 {user?.role === "ceo" ? (
                   <button className="btn btn-primary" onClick={ceoReport}>

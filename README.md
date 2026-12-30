@@ -186,6 +186,9 @@ When behind a proxy, set `TRUST_PROXY=1` in `backend/.env` so rate limiting sees
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Used only by `npm run seed` |
 | `TIME_ZONE`, `LOCK_HOUR`, `LOCK_MINUTE` | Office time zone and daily auto-lock cut-off (default `Asia/Kolkata`, `10:30`) |
 | `TRUST_PROXY` | Set to `1` behind a reverse proxy |
+| `GROQ_API_KEY` | API key for AI-generated CEO report insights (Groq OpenAI-compatible endpoint). If missing/failing, the report falls back to rule-based highlights. |
+| `AI_MODEL` | Optional model override (default `openai/gpt-oss-120b`) |
+| `AI_BASE_URL`, `AI_TIMEOUT_MS` | Optional OpenAI-compatible endpoint override and timeout (default Groq endpoint, 25s) |
 
 ### 4. Backups
 ```powershell
@@ -254,13 +257,13 @@ Or promote via mongosh: `db.users.updateOne({ email: "user@example.com" }, { $se
 
 ## Features
 - Modern, responsive UI with light/dark themes, date navigation, KPI cards and progress overview
-- Login with bcrypt-hashed passwords, 12-hour JWT sessions and login rate limiting
+- Login with bcrypt-hashed passwords, 7-day JWT sessions (configurable) and login rate limiting
 - Roles: employee, manager, admin, CEO
 - Daily task entry with suggestions, categories, planned minutes, optional start/end time, people, project and status
 - Employees see and edit only their own tasks; admins can maintain any employee's sheet
 - Lock rules: past dates locked, future dates open, today auto-locks at 10:30 IST; admin manual lock/unlock overrides
 - Admin employee management, project directory, CSV import/export with duplicate detection and batch undo
-- CEO-only PDF executive brief (`/api/reports/ceo.pdf`) with corrected participation and category math
+- CEO-only AI-assisted PDF executive brief (`/api/reports/ceo.pdf`) with participation, category/department percentages and actionable insights
 - Structured `[AUDIT]` logging for requests and key actions
 - Unit tests via `node --test`
 
@@ -291,7 +294,7 @@ Unit tests cover date validation, minutes validation, lock rules, CSV escaping a
 | `POST /api/tasks/lock/:date`, `POST /api/tasks/unlock/:date` | admin | Manual sheet lock override |
 | `GET /api/users`, `POST /api/users`, `PATCH /api/users/:id` | admin | Employee accounts |
 | `GET/POST /api/projects`, `PATCH /api/projects/:id` | signed-in / admin | Project directory |
-| `GET /api/reports/ceo.pdf?date=YYYY-MM-DD` | CEO | Executive PDF brief |
+| `GET /api/reports/ceo.pdf?date=YYYY-MM-DD` | CEO | AI-assisted executive PDF brief with actionable insights |
 | `GET /api/data/export.csv` | admin, CEO | CSV export |
 | `POST /api/data/import` | admin | CSV import with dedup and batch id |
 | `GET /api/data/import/batches`, `DELETE /api/data/import/batches/:batchId` | admin | Recent import batches / undo |
@@ -299,7 +302,9 @@ Unit tests cover date validation, minutes validation, lock rules, CSV escaping a
 
 ## Important notes / next steps
 - Planned minutes are self-reported plans, not verified actual time or a productivity measure.
-- The CEO brief is factual and does not fabricate AI insights.
+- The CEO brief keeps deterministic participation, category and department percentages; its actionable insights are
+  AI-generated strictly from a compact JSON summary of the report data (with a rule-based fallback if AI is unavailable).
+  The AI flags long-running work, delays, repetitive time-consuming tasks, workload concentration and participation gaps.
 - Email delivery, leave calendars, custom manager scopes, persisted audit-log collections and report history
   remain future enhancements. `logActivity` in `backend/src/middleware/audit.js` is the place to swap in a DB sink.
 - Never commit `backend/.env`; change the seeded admin password before wider rollout.
