@@ -70,6 +70,7 @@ const blankProject = { projectNumber: "", title: "", people: [] };
 const TAB_META = {
   plan: { title: "Daily plan", subtitle: "Plan and review your work for the selected day." },
   requests: { title: "Work requests", subtitle: "Requests from colleagues to add tasks to your sheet." },
+  notifications: { title: "Notifications", subtitle: "Department announcements and task assignments." },
   sheet: { title: "Sheet dashboard", subtitle: "Review and maintain any employee's planning sheet." },
   employees: { title: "Employee management", subtitle: "Create accounts, assign roles and manage access." },
   projects: { title: "Project directory", subtitle: "Project numbers, titles and the people involved." },
@@ -215,6 +216,9 @@ export default function App() {
   const [lockInfo, setLockInfo] = useState(null);
   const [projects, setProjects] = useState([]);
   const [users, setUsers] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [newDepartmentName, setNewDepartmentName] = useState("");
   const [directoryUsers, setDirectoryUsers] = useState([]);
   const [requestsData, setRequestsData] = useState({ incoming: [], outgoing: [] });
   const [requestBusy, setRequestBusy] = useState(null);
@@ -265,9 +269,9 @@ export default function App() {
       const qs = new URLSearchParams({ date });
       if (me.user.role === "admin" && filterUser) qs.set("userId", filterUser);
 
-      const requests = [api(`/tasks?${qs}`), api("/projects"), api("/users/directory"), api("/requests")];
-      if (me.user.role === "admin") requests.push(api("/users"), api("/data/import/batches"));
-      const [plan, pr, directoryRes, requestRes, usersRes, batchesRes] = await Promise.all(requests);
+      const requests = [api(`/tasks?${qs}`), api("/projects"), api("/users/directory"), api("/requests"), api("/notifications")];
+      if (me.user.role === "admin") requests.push(api("/users"), api("/data/import/batches"), api("/departments"));
+      const [plan, pr, directoryRes, requestRes, notificationsRes, usersRes, batchesRes, departmentsRes] = await Promise.all(requests);
 
       setTasks(plan.tasks);
       setLocked(plan.locked);
@@ -275,8 +279,10 @@ export default function App() {
       setProjects(pr.projects);
       setDirectoryUsers(directoryRes.users || []);
       setRequestsData(requestRes || { incoming: [], outgoing: [] });
+      setNotifications(notificationsRes?.notifications || []);
       if (usersRes) setUsers(usersRes.users);
       if (batchesRes) setBatches(batchesRes.batches);
+      if (departmentsRes) setDepartments(departmentsRes.departments || []);
     } catch (e) {
       if (e.status === 401) {
         logout();
@@ -485,8 +491,13 @@ export default function App() {
 
   async function saveTask(e) {
     e.preventDefault();
-    if (admin && !filterUser) {
-      notify("error", "Select one employee in the Employee sheet filter before adding or editing a task.");
+    const departmentTarget = admin && String(form.withUserId || "").startsWith("department:");
+    if (admin && !filterUser && !departmentTarget) {
+      notify("error", "Select an employee or choose a department in Working with.");
+      return;
+    }
+    if (departmentTarget && editing) {
+      notify("error", "Department-wide assignment is available when creating a new task. Edit each employee's task individually.");
       return;
     }
     setSaving(true);
@@ -495,12 +506,18 @@ export default function App() {
         ...form,
         plannedMinutes: Number(form.plannedMinutes),
         date,
-        ...(admin ? { userId: filterUser } : {})
+        ...(admin && !departmentTarget ? { userId: filterUser } : {}),
+        ...(departmentTarget ? {
+          departmentId: form.withUserId.slice("department:".length),
+          departmentName: departments.find((d) => String(d._id) === form.withUserId.slice("department:".length))?.name
+        } : {})
       };
       const response = editing
         ? await api(`/tasks/${editing}`, { method: "PATCH", body: JSON.stringify(body) })
         : await api("/tasks", { method: "POST", body: JSON.stringify(body) });
-      let message = editing ? "Task updated." : "Task added.";
+      let message = response?.departmentWide
+        ? `Task assigned to ${response.assignedCount} active employees in ${response.department}.`
+        : editing ? "Task updated." : "Task added.";
       if (response?.requestSent) {
         message += ` Request sent to ${response.requestedWith?.name || "the selected person"}.`;
       }
@@ -936,6 +953,7 @@ export default function App() {
           <p className="nav-label">Workspace</p>
           {navButton("plan", "Daily plan", ClipboardList)}
           {navButton("requests", "Requests", Bell, pendingIncoming.length || null)}
+          {navButton("notifications", "Notifications", Bell, notifications.filter((n) => !n.readAt).length || null)}
           {navButton("projects", "Projects", FolderKanban, projects.length || null)}
           {canOversee && navButton("overview", "Management overview", BarChart3)}
           {admin && (
@@ -1466,19 +1484,25 @@ export default function App() {
                       onChange={(e) => setForm({ ...form, withUserId: e.target.value })}
                     >
                       <option value="">No DailyFlow person</option>
+                      {admin && departments.length > 0 && <optgroup label="Assign to entire department">
+                        {departments.map((d) => <option key={`department-${d._id}`} value={`department:${d._id}`}>{d.name} · all active members</option>)}
+                      </optgroup>}
+                      <optgroup label="Individual employee">
                       {selectablePeople.map((u) => (
                         <option key={u._id} value={u._id}>
                           {u.name}
                           {u.department ? ` · ${u.department}` : ""}
                         </option>
                       ))}
+                      </optgroup>
                     </select>
                     {form.withUserId && (
                       <p className="collab-note">
                         <Bell size={13} />
                         <span>
-                          A request will be sent to <b>{selectedCoworker?.name || "the selected person"}</b>. If
-                          accepted, this task is added to their sheet for {date}.
+                          {String(form.withUserId).startsWith("department:")
+                            ? `This task will be added directly to every active employee's sheet in ${departments.find((d) => String(d._id) === form.withUserId.slice(11))?.name || "the selected department"}.`
+                            : <>A request will be sent to <b>{selectedCoworker?.name || "the selected person"}</b>. If accepted, this task is added to their sheet for {date}.</>}
                         </span>
                       </p>
                     )}
@@ -1496,7 +1520,7 @@ export default function App() {
                   </label>
 
                   <div className="form-actions span-2">
-                    <button className="btn btn-primary full" disabled={saving || (admin && !filterUser)}>
+                    <button className="btn btn-primary full" disabled={saving || (admin && !filterUser && !String(form.withUserId || "").startsWith("department:"))}>
                       {saving ? <Loader2 size={16} className="spin" /> : editing ? <CheckCircle2 size={16} /> : <Plus size={16} />}
                       {editing ? "Save changes" : "Add task"}
                     </button>
@@ -1600,6 +1624,30 @@ export default function App() {
             <section className="card">
               <div className="section-head">
                 <div>
+                  <h3><Users size={18} /> Departments <span className="count">{departments.length}</span></h3>
+                  <p>Create departments used in employee profiles and department-wide task assignment.</p>
+                </div>
+              </div>
+              <form className="toolbar" onSubmit={async (e) => {
+                e.preventDefault();
+                const name = newDepartmentName.trim();
+                if (!name) return;
+                try {
+                  await api("/departments", { method: "POST", body: JSON.stringify({ name }) });
+                  setNewDepartmentName("");
+                  notify("success", `Department ${name} created.`);
+                  await load();
+                } catch (err) { notify("error", err.message); }
+              }}>
+                <input aria-label="New department name" placeholder="New department name" value={newDepartmentName} onChange={(e) => setNewDepartmentName(e.target.value)} />
+                <button className="btn btn-primary" type="submit"><Plus size={15} /> Add department</button>
+              </form>
+              <div className="chip-list">{departments.map((d) => <span className="meta-chip" key={d._id}>{d.name}</span>)}</div>
+            </section>
+
+            <section className="card">
+              <div className="section-head">
+                <div>
                   <h3>
                     <Users size={18} /> Employees and accounts <span className="count">{users.length}</span>
                   </h3>
@@ -1652,11 +1700,13 @@ export default function App() {
                   </label>
                   <label className="field">
                     <span>Department</span>
-                    <input
+                    <select
                       value={employee.department}
                       onChange={(e) => setEmployee({ ...employee, department: e.target.value })}
-                      placeholder="e.g. Design"
-                    />
+                    >
+                      <option value="">No department</option>
+                      {departments.map((d) => <option key={d._id} value={d.name}>{d.name}</option>)}
+                    </select>
                   </label>
                   <label className="field">
                     <span>Role</span>
@@ -1736,6 +1786,40 @@ export default function App() {
               </div>
             </section>
           </>
+        )}
+
+        {tab === "notifications" && (
+          <section className="card">
+            <div className="section-head">
+              <div>
+                <h3><Bell size={18} /> Your notifications</h3>
+                <p>Department-wide tasks and other DailyFlow updates appear here.</p>
+              </div>
+              <button className="btn btn-ghost btn-sm" onClick={async () => {
+                try {
+                  await api("/notifications/read-all", { method: "POST" });
+                  await load();
+                } catch (e) { notify("error", e.message); }
+              }}>Mark all as read</button>
+            </div>
+            <div className="employee-table">
+              {notifications.map((n) => (
+                <div className="employee-row" key={n._id}>
+                  <div className="avatar soft"><Bell size={16} /></div>
+                  <div className="employee-info">
+                    <b>{n.title}{!n.readAt && <span className="role-badge role-manager">New</span>}</b>
+                    <small>{n.message}</small>
+                    <small>{new Date(n.createdAt).toLocaleString()}</small>
+                  </div>
+                  {!n.readAt && <button className="btn btn-ghost btn-sm" onClick={async () => {
+                    try { await api(`/notifications/${n._id}/read`, { method: "POST" }); await load(); }
+                    catch (e) { notify("error", e.message); }
+                  }}>Mark read</button>}
+                </div>
+              ))}
+              {!notifications.length && <div className="empty-state small">You have no notifications yet.</div>}
+            </div>
+          </section>
         )}
 
         {tab === "requests" && (

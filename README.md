@@ -303,3 +303,12 @@ Unit tests cover date validation, minutes validation, lock rules, CSV escaping a
 - Email delivery, leave calendars, custom manager scopes, persisted audit-log collections and report history
   remain future enhancements. `logActivity` in `backend/src/middleware/audit.js` is the place to swap in a DB sink.
 - Never commit `backend/.env`; change the seeded admin password before wider rollout.
+
+
+## Department management and department-wide tasks
+
+- Admins can create departments from **Employees → Departments**.
+- Existing department names found on user records are automatically imported into the department list when it is loaded; existing employee assignments are retained.
+- Admins select a department from the dropdown when creating an employee and can change it later using Edit.
+- In task creation, admins can select a department under **Working with → Assign to entire department**. DailyFlow creates a task entry for each active member of that department and sends each member an in-app notification.
+- Employees can view these alerts in **Notifications**. No email notification is sent by this feature.

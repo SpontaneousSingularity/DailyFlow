@@ -4,6 +4,7 @@ import Task from "../models/Task.js";
 import User from "../models/User.js";
 import SheetLock from "../models/SheetLock.js";
 import WorkRequest from "../models/WorkRequest.js";
+import Notification from "../models/Notification.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
@@ -132,6 +133,31 @@ r.post(
       return res
         .status(400)
         .json({ message: "Times must use HH:MM (24-hour) or h:mm AM/PM format." });
+    }
+
+    // Admin department-wide tasks create an individual task entry for every active member.
+    if (req.body.departmentId !== undefined) {
+      if (req.user.role !== "admin") return res.status(403).json({ message: "Only admins can assign tasks to a whole department." });
+      const departmentName = String(req.body.departmentName || "").trim();
+      if (!departmentName) return res.status(400).json({ message: "Department name is required." });
+      const members = await User.find({ department: departmentName, active: true }).select("_id");
+      if (!members.length) return res.status(400).json({ message: "There are no active employees in this department." });
+      const docs = members.map((member) => ({
+        user: member._id, date, title: title.trim(), category: category || "Assignment",
+        plannedMinutes: minutes, startTime: start, endTime: end, withPeople: withPeople || "",
+        withUsers: [], project: project || null, ...(status !== undefined ? { status } : {})
+      }));
+      const created = await Task.insertMany(docs);
+      await Notification.insertMany(members.map((member) => ({
+        user: member._id,
+        title: "New department task",
+        message: `A task "${title.trim()}" has been assigned to your department (${departmentName}) for ${date}.`,
+        type: "department-task"
+      })));
+      logActivity("Department-wide task assigned", {
+        userId: String(req.user._id), department: departmentName, taskCount: created.length, date
+      });
+      return res.status(201).json({ tasks: created, departmentWide: true, assignedCount: created.length, department: departmentName });
     }
 
     let owner = req.user._id;

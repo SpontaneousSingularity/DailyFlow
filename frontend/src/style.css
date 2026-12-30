@@ -2165,6 +2165,10 @@ h4 {
   }
   .topbar-left {
     flex: 1;
+    align-items: center;
+  }
+  .topbar-title h1 {
+    font-size: clamp(20px, 4.5vw, 24px);
   }
   .sidebar {
     position: fixed;
@@ -2201,14 +2205,20 @@ h4 {
     animation: fade-in 0.2s ease both;
   }
   .main {
-    padding: 20px 18px 32px;
+    padding: 16px 14px 28px;
   }
   .topbar {
     flex-direction: column;
     align-items: stretch;
-    gap: 14px;
+    gap: 12px;
+    margin-bottom: 18px;
   }
   .topbar-actions {
+    justify-content: space-between;
+    width: 100%;
+  }
+  .date-nav {
+    flex: 1;
     justify-content: space-between;
   }
 }

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
+import Department from "../models/Department.js";
 import WorkRequest from "../models/WorkRequest.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
@@ -49,6 +50,10 @@ r.post(
     if (!isValidEmail(email)) return res.status(400).json({ message: "Enter a valid email address." });
     if (!ROLES.includes(role)) return res.status(400).json({ message: "Invalid role." });
 
+    if (department) {
+      const validDepartment = await Department.findOne({ name: String(department).trim(), active: true });
+      if (!validDepartment) return res.status(400).json({ message: "Select an active department from the department list." });
+    }
     try {
       const u = await User.create({
         name: name.trim(),
@@ -86,7 +91,14 @@ r.patch(
       if (!ROLES.includes(role)) return res.status(400).json({ message: "Invalid role." });
       u.role = role;
     }
-    if (department !== undefined) u.department = String(department).trim();
+    if (department !== undefined) {
+      const nextDepartment = String(department).trim();
+      if (nextDepartment) {
+        const validDepartment = await Department.findOne({ name: nextDepartment, active: true });
+        if (!validDepartment) return res.status(400).json({ message: "Select an active department from the department list." });
+      }
+      u.department = nextDepartment;
+    }
     if (active !== undefined) u.active = !!active;
     if (password) {
       if (password.length < 8) return res.status(400).json({ message: "Password must be at least 8 characters." });
