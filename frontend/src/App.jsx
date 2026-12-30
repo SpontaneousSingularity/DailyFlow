@@ -159,6 +159,148 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
+function DepartmentPicker({ value, departments, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState(value || "");
+  const [activeIndex, setActiveIndex] = useState(-1);
+
+  useEffect(() => {
+    setQuery(value || "");
+  }, [value]);
+
+  const options = useMemo(() => {
+    const names = [
+      ...new Set(
+        (departments || [])
+          .map((d) => (typeof d === "string" ? d : d.name))
+          .map((name) => String(name || "").trim())
+          .filter(Boolean)
+      )
+    ];
+    const current = String(value || "").trim();
+    if (current && !names.some((name) => name.toLowerCase() === current.toLowerCase())) {
+      names.unshift(current);
+    }
+    return [{ value: "", label: "No department" }, ...names.map((name) => ({ value: name, label: name }))];
+  }, [departments, value]);
+
+  const term = open && query !== (value || "") ? query.trim().toLowerCase() : "";
+  const filtered = useMemo(() => {
+    if (!term) return options;
+    return options.filter((o) =>
+      o.value ? o.label.toLowerCase().includes(term) : "no department".includes(term)
+    );
+  }, [options, term]);
+
+  function close() {
+    setOpen(false);
+    setActiveIndex(-1);
+  }
+
+  function choose(next) {
+    onChange(next);
+    setQuery(next);
+    close();
+  }
+
+  function restore() {
+    setQuery(value || "");
+    close();
+  }
+
+  function commitTyped() {
+    const raw = query.trim();
+    const selectedValue = value || "";
+    if (raw.toLowerCase() === selectedValue.toLowerCase()) return restore();
+    if (!raw) return choose("");
+    const match = options.find((o) => o.value && o.label.toLowerCase() === raw.toLowerCase());
+    if (match) return choose(match.value);
+    restore();
+  }
+
+  function handleKeyDown(e) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActiveIndex(filtered.length ? 0 : -1);
+        return;
+      }
+      setActiveIndex((i) => (filtered.length ? (i + 1) % filtered.length : -1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActiveIndex(filtered.length ? filtered.length - 1 : -1);
+        return;
+      }
+      setActiveIndex((i) => (filtered.length ? (i <= 0 ? filtered.length - 1 : i - 1) : -1));
+    } else if (e.key === "Enter" && open) {
+      e.preventDefault();
+      if (filtered[activeIndex]) choose(filtered[activeIndex].value);
+      else if (filtered.length === 1) choose(filtered[0].value);
+      else commitTyped();
+    } else if (e.key === "Escape" && open) {
+      e.preventDefault();
+      restore();
+    }
+  }
+
+  return (
+    <div className="suggestion-wrap department-picker">
+      <input
+        id="employee-department"
+        autoComplete="off"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls="employee-department-options"
+        aria-activedescendant={
+          activeIndex >= 0 && filtered[activeIndex] ? `employee-department-option-${activeIndex}` : undefined
+        }
+        placeholder="Search or pick a department"
+        value={query}
+        onFocus={() => {
+          setOpen(true);
+          setActiveIndex(-1);
+        }}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setOpen(true);
+          setActiveIndex(-1);
+        }}
+        onKeyDown={handleKeyDown}
+        onBlur={() => {
+          if (open) commitTyped();
+        }}
+      />
+      {open && (
+        <div className="suggestion-menu" id="employee-department-options" role="listbox">
+          {filtered.length === 0 && (
+            <div className="suggestion-state">No departments match “{query.trim()}”.</div>
+          )}
+          {filtered.map((o, idx) => (
+            <button
+              type="button"
+              role="option"
+              id={`employee-department-option-${idx}`}
+              aria-selected={o.value === (value || "")}
+              key={o.value || "__none"}
+              className={`suggestion-item ${idx === activeIndex ? "active" : ""}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setActiveIndex(idx)}
+              onClick={() => choose(o.value)}
+            >
+              <span>{o.label}</span>
+              {o.value === (value || "") && <small>Selected</small>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RequestTask({ task }) {
   if (!task) {
     return (
@@ -286,6 +428,7 @@ export default function App() {
     } catch (e) {
       if (e.status === 401) {
         logout();
+        notify("error", "Your session expired. Please sign in again.");
         return;
       }
       notify("error", e.message);
@@ -293,6 +436,16 @@ export default function App() {
       setBooting(false);
     }
   }
+
+  useEffect(() => {
+    function onUnauthorized() {
+      if (!getToken()) return;
+      logout();
+      notify("error", "Your session expired. Please sign in again.");
+    }
+    window.addEventListener("dailyflow:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("dailyflow:unauthorized", onUnauthorized);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -439,6 +592,8 @@ export default function App() {
     setNavOpen(false);
     setTasks([]);
     setUsers([]);
+    setDepartments([]);
+    setNotifications([]);
     setDirectoryUsers([]);
     setRequestsData({ incoming: [], outgoing: [] });
     setRequestBusy(null);
@@ -1698,16 +1853,16 @@ export default function App() {
                       onChange={(e) => setEmployee({ ...employee, password: e.target.value })}
                     />
                   </label>
-                  <label className="field">
-                    <span>Department</span>
-                    <select
+                  <div className="field">
+                    <span>
+                      Department <i>Type to search</i>
+                    </span>
+                    <DepartmentPicker
                       value={employee.department}
-                      onChange={(e) => setEmployee({ ...employee, department: e.target.value })}
-                    >
-                      <option value="">No department</option>
-                      {departments.map((d) => <option key={d._id} value={d.name}>{d.name}</option>)}
-                    </select>
-                  </label>
+                      departments={departments}
+                      onChange={(name) => setEmployee({ ...employee, department: name })}
+                    />
+                  </div>
                   <label className="field">
                     <span>Role</span>
                     <select value={employee.role} onChange={(e) => setEmployee({ ...employee, role: e.target.value })}>

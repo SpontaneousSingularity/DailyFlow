@@ -407,6 +407,18 @@ h4 {
 .suggestion-item.active small {
   color: var(--muted);
 }
+.department-picker .suggestion-item {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.department-picker .suggestion-item small {
+  flex-shrink: 0;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
 .suggestion-state {
   display: flex;
   align-items: center;

@@ -39,6 +39,9 @@ export async function api(path, options = {}) {
     }
     const err = new Error(message);
     err.status = res.status;
+    if (res.status === 401 && !path.startsWith("/auth/login")) {
+      window.dispatchEvent(new CustomEvent("dailyflow:unauthorized"));
+    }
     throw err;
   }
 
