@@ -2105,6 +2105,105 @@ h4 {
   margin: 0;
 }
 
+.report-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(2, 6, 23, 0.58);
+  backdrop-filter: blur(4px);
+  animation: fade-in 0.18s ease both;
+}
+.report-modal {
+  width: min(680px, 100%);
+  max-height: min(90vh, 760px);
+  overflow-y: auto;
+  box-shadow: var(--shadow-lg);
+  animation: rise 0.2s ease both;
+}
+.report-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.report-modal-head h3 {
+  margin: 4px 0 6px;
+  font-size: 20px;
+}
+.report-modal-head p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.report-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 18px;
+}
+.report-option {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 13px 14px;
+  text-align: left;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.report-option:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+.report-option.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+}
+.report-option:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.report-option b {
+  font-size: 13.5px;
+}
+.report-option small {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.report-custom-dates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.report-error {
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 600;
+}
+.report-modal-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.report-modal-foot .small-note {
+  margin: 0;
+  max-width: 350px;
+}
+
 .app-footer {
   display: flex;
   justify-content: center;
@@ -2322,6 +2421,17 @@ h4 {
   }
   .callout-card {
     flex-direction: column;
+  }
+  .report-options,
+  .report-custom-dates {
+    grid-template-columns: 1fr;
+  }
+  .report-modal-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .report-modal-foot .button-row {
+    justify-content: flex-end;
   }
 }
 

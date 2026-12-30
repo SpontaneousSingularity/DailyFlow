@@ -83,6 +83,20 @@ function newDate(date, days) {
   return d.toISOString().slice(0, 10);
 }
 
+function reportRange(type, date, start, end) {
+  if (type === "weekly") return { start: newDate(date, -6), end: date };
+  if (type === "monthly") return { start: newDate(date, -29), end: date };
+  if (type === "custom") return { start, end };
+  return { start: date, end: date };
+}
+
+function daySpan(start, end) {
+  const a = Date.parse(`${start}T00:00:00Z`);
+  const b = Date.parse(`${end}T00:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.round((b - a) / 86400000) + 1;
+}
+
 function formatLongDate(value) {
   try {
     return new Intl.DateTimeFormat("en-IN", {
@@ -367,6 +381,11 @@ export default function App() {
   const [batches, setBatches] = useState([]);
   const [filterUser, setFilterUser] = useState("");
   const [flash, setFlash] = useState(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportType, setReportType] = useState("daily");
+  const [reportStart, setReportStart] = useState(date);
+  const [reportEnd, setReportEnd] = useState(date);
+  const [reportBusy, setReportBusy] = useState(false);
 
   const [form, setForm] = useState(newTask());
   const [editing, setEditing] = useState(null);
@@ -470,6 +489,15 @@ export default function App() {
       document.body.style.overflow = "";
     };
   }, [navOpen]);
+
+  useEffect(() => {
+    if (!reportOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape" && !reportBusy) setReportOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [reportOpen, reportBusy]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -782,12 +810,63 @@ export default function App() {
     }
   }
 
-  async function ceoReport() {
+  function openReportDialog() {
+    setReportType("daily");
+    setReportStart(date);
+    setReportEnd(date);
+    setReportOpen(true);
+  }
+
+  function chooseReportType(nextType) {
+    if (nextType === "custom" && reportType !== "custom") {
+      const current = reportRange(reportType, date, reportStart, reportEnd);
+      setReportStart(current.start);
+      setReportEnd(current.end);
+    }
+    setReportType(nextType);
+  }
+
+  async function generateCeoReport() {
+    const selected = reportRange(reportType, date, reportStart, reportEnd);
+    const qs = new URLSearchParams();
+    let filename;
+
+    if (reportType === "custom") {
+      const span = daySpan(reportStart, reportEnd);
+      if (!reportStart || !reportEnd || span < 1) {
+        notify("error", "Start date must be on or before end date.");
+        return;
+      }
+      if (span > 366) {
+        notify("error", "Custom range cannot exceed 366 days.");
+        return;
+      }
+      qs.set("type", "custom");
+      qs.set("startDate", reportStart);
+      qs.set("endDate", reportEnd);
+      filename = `DailyFlow_CEO_Custom_Brief_${reportStart}_to_${reportEnd}.pdf`;
+    } else {
+      qs.set("type", reportType);
+      qs.set("date", date);
+      if (reportType === "daily") {
+        filename = `DailyFlow_CEO_Executive_Brief_${date}.pdf`;
+      } else if (reportType === "weekly") {
+        filename = `DailyFlow_CEO_Weekly_Brief_${selected.start}_to_${selected.end}.pdf`;
+      } else {
+        filename = `DailyFlow_CEO_Monthly_Brief_${selected.start}_to_${selected.end}.pdf`;
+      }
+    }
+
+    setReportBusy(true);
     try {
-      const blob = await api(`/reports/ceo.pdf?date=${date}`);
-      downloadBlob(blob, `DailyFlow_CEO_Executive_Brief_${date}.pdf`);
+      const blob = await api(`/reports/ceo.pdf?${qs}`);
+      downloadBlob(blob, filename);
+      setReportOpen(false);
+      notify("success", "CEO executive brief downloaded.");
     } catch (e) {
       notify("error", e.message);
+    } finally {
+      setReportBusy(false);
     }
   }
 
@@ -1071,6 +1150,26 @@ export default function App() {
   const meta = TAB_META[tab] || TAB_META.plan;
   const lockReason = lockInfo?.reason;
   const dateIsToday = date === today();
+  const activeReportRange = reportRange(reportType, date, reportStart, reportEnd);
+  const customReportDays = reportType === "custom" ? daySpan(reportStart, reportEnd) : 0;
+  const reportCustomError =
+    reportType !== "custom"
+      ? ""
+      : !reportStart || !reportEnd
+        ? "Choose both a start date and an end date."
+        : customReportDays < 1
+          ? "Start date must be on or before end date."
+          : customReportDays > 366
+            ? "Custom range cannot exceed 366 days."
+            : "";
+  const reportRangeSummary =
+    reportType === "custom"
+      ? reportCustomError
+        ? ""
+        : `${reportStart} to ${reportEnd} · ${customReportDays} day${customReportDays === 1 ? "" : "s"}`
+      : `${activeReportRange.start} to ${activeReportRange.end} · ${
+          reportType === "daily" ? 1 : reportType === "weekly" ? 7 : 30
+        } day${reportType === "daily" ? "" : "s"}`;
 
   return (
     <div className="app-shell">
@@ -1121,11 +1220,11 @@ export default function App() {
         </nav>
 
         {user?.role === "ceo" && (
-          <button className="ceo-cta" onClick={ceoReport}>
+          <button className="ceo-cta" onClick={openReportDialog}>
             <span>
               <FileText size={17} />
               <b>CEO PDF brief</b>
-              <small>{date}</small>
+              <small>Daily · Weekly · Monthly · Custom</small>
             </span>
             <ArrowUpRight size={16} />
           </button>
@@ -2316,11 +2415,12 @@ export default function App() {
                 <h3>Executive reporting</h3>
                 <p>
                   The CEO Executive Brief PDF combines participation and planned-work percentages with AI-generated,
-                  actionable insights for the selected date. Planned minutes are self-reported, not verified actual time.
+                  actionable insights. Choose a single day, the past 7 days, the last 30 days, or a custom date range.
+                  Planned minutes are self-reported, not verified actual time.
                 </p>
                 {user?.role === "ceo" ? (
-                  <button className="btn btn-primary" onClick={ceoReport}>
-                    <FileText size={16} /> Generate CEO Executive Brief PDF
+                  <button className="btn btn-primary" onClick={openReportDialog}>
+                    <FileText size={16} /> Choose period & generate PDF
                   </button>
                 ) : (
                   <p className="muted small-note">Only a CEO account can generate the executive PDF brief.</p>
@@ -2338,6 +2438,149 @@ export default function App() {
           <span>Planned minutes are not verified actual time.</span>
         </footer>
       </main>
+
+      {reportOpen && user?.role === "ceo" && (
+        <div
+          className="report-modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !reportBusy) setReportOpen(false);
+          }}
+        >
+          <section
+            className="card report-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ceo-report-title"
+          >
+            <div className="report-modal-head">
+              <div>
+                <span className="eyebrow">MANAGEMENT INTELLIGENCE</span>
+                <h3 id="ceo-report-title">Generate CEO Executive Brief</h3>
+                <p>Choose the reporting period. Insights and percentages aggregate every day in that range.</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setReportOpen(false)}
+                disabled={reportBusy}
+                aria-label="Close report options"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="report-options" role="radiogroup" aria-label="Report period">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={reportType === "daily"}
+                className={`report-option ${reportType === "daily" ? "active" : ""}`}
+                onClick={() => chooseReportType("daily")}
+                disabled={reportBusy}
+              >
+                <b>Daily</b>
+                <small>Selected date · {date}</small>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={reportType === "weekly"}
+                className={`report-option ${reportType === "weekly" ? "active" : ""}`}
+                onClick={() => chooseReportType("weekly")}
+                disabled={reportBusy}
+              >
+                <b>Weekly</b>
+                <small>Past 7 days · {newDate(date, -6)} to {date}</small>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={reportType === "monthly"}
+                className={`report-option ${reportType === "monthly" ? "active" : ""}`}
+                onClick={() => chooseReportType("monthly")}
+                disabled={reportBusy}
+              >
+                <b>Monthly</b>
+                <small>Past 30 days · {newDate(date, -29)} to {date}</small>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={reportType === "custom"}
+                className={`report-option ${reportType === "custom" ? "active" : ""}`}
+                onClick={() => chooseReportType("custom")}
+                disabled={reportBusy}
+              >
+                <b>Custom dates</b>
+                <small>Choose any start and end date</small>
+              </button>
+            </div>
+
+            {reportType === "custom" && (
+              <>
+                <div className="report-custom-dates">
+                  <label className="field compact">
+                    <span>Start date</span>
+                    <input
+                      type="date"
+                      value={reportStart}
+                      max={reportEnd || undefined}
+                      onChange={(e) => setReportStart(e.target.value)}
+                      disabled={reportBusy}
+                    />
+                  </label>
+                  <label className="field compact">
+                    <span>End date</span>
+                    <input
+                      type="date"
+                      value={reportEnd}
+                      min={reportStart || undefined}
+                      onChange={(e) => setReportEnd(e.target.value)}
+                      disabled={reportBusy}
+                    />
+                  </label>
+                </div>
+                {reportCustomError && <p className="report-error">{reportCustomError}</p>}
+              </>
+            )}
+
+            <div className="report-modal-foot">
+              <p className="muted small-note">
+                {reportCustomError
+                  ? "Fix the custom range to continue."
+                  : `${reportRangeSummary}. Planned minutes are self-reported; AI insights use only the report data.`}
+              </p>
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setReportOpen(false)}
+                  disabled={reportBusy}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={generateCeoReport}
+                  disabled={reportBusy || !!reportCustomError}
+                >
+                  {reportBusy ? (
+                    <>
+                      <Loader2 size={16} className="spin" /> Generating...
+                    </>
+                  ) : (
+                    <>
+                      <FileText size={16} /> Generate PDF
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

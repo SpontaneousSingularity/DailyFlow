@@ -7,8 +7,7 @@ import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
 import { localDate } from "../utils/date.js";
-import { isValidDate } from "../utils/validate.js";
-import { addDays, buildCeoAnalytics, generateCeoInsights } from "../utils/ceoInsights.js";
+import { addDays, buildCeoAnalytics, generateCeoInsights, resolveReportRange } from "../utils/ceoInsights.js";
 
 const r = Router();
 r.use(auth, allow("ceo"));
@@ -27,6 +26,13 @@ const PRIORITY_COLORS = {
   High: "#b42318",
   Medium: "#b54708",
   Low: "#147d83"
+};
+
+const REPORT_META = {
+  daily: { title: "Daily Executive Brief", fileLabel: "Executive_Brief" },
+  weekly: { title: "Weekly Executive Brief", fileLabel: "Weekly_Brief" },
+  monthly: { title: "Monthly Executive Brief", fileLabel: "Monthly_Brief" },
+  custom: { title: "Custom Period Executive Brief", fileLabel: "Custom_Brief" }
 };
 
 function sectionTitle(doc, text) {
@@ -123,45 +129,64 @@ function addFooters(doc) {
 r.get(
   "/ceo.pdf",
   asyncHandler(async (req, res) => {
-    const date = req.query.date || localDate();
-    if (!isValidDate(date)) return res.status(400).json({ message: "Date must use YYYY-MM-DD." });
+    const range = resolveReportRange({ query: req.query, today: localDate() });
+    if (range.error) return res.status(400).json({ message: range.error });
+    const { type, startDate, endDate, days } = range;
 
-    const windowStart = addDays(date, -119);
+    // Pattern context: 120 days ending at the report end, always including the whole report period.
+    const recentWindowStart = addDays(endDate, -119);
+    const historyStart = recentWindowStart < startDate ? recentWindowStart : startDate;
     const [tasks, staff, historyTasks, projects] = await Promise.all([
-      Task.find({ date })
+      Task.find({ date: { $gte: startDate, $lte: endDate } })
         .populate("user", "name department")
         .populate("project", "projectNumber title createdAt active")
-        .sort({ createdAt: 1 })
+        .sort({ date: 1, createdAt: 1 })
         .lean(),
       User.find({ active: true, role: "employee" }).select("_id name department").lean(),
-      Task.find({ date: { $gte: windowStart, $lte: date } })
+      Task.find({ date: { $gte: historyStart, $lte: endDate } })
         .select("user date title category plannedMinutes status project createdAt")
         .populate("user", "name department")
         .populate("project", "projectNumber title createdAt active")
         .sort({ date: -1, createdAt: 1 })
-        .limit(6000)
         .lean(),
       Project.find({ active: true }).select("projectNumber title createdAt active").lean()
     ]);
 
-    const analytics = buildCeoAnalytics({ date, tasks, staff, historyTasks, projects });
+    const analytics = buildCeoAnalytics({
+      date: endDate,
+      startDate,
+      endDate,
+      reportType: type,
+      tasks,
+      staff,
+      historyTasks,
+      projects
+    });
     const ai = await generateCeoInsights(analytics);
     const { snapshot, categories, departments, participation } = analytics;
 
+    const meta = REPORT_META[type] || REPORT_META.daily;
+    const multiDay = days > 1;
+    const rangeLabel = multiDay ? `${startDate} to ${endDate} (${days} days)` : startDate;
+    const filename =
+      type === "daily"
+        ? `DailyFlow_CEO_Executive_Brief_${startDate}.pdf`
+        : `DailyFlow_CEO_${meta.fileLabel}_${startDate}_to_${endDate}.pdf`;
+
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="DailyFlow_CEO_Executive_Brief_${date}.pdf"`);
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
 
     const doc = new PDFDocument({ size: "A4", margin: 48, bufferPages: true });
     doc.pipe(res);
 
     doc.fillColor(COLORS.teal).font("Helvetica-Bold").fontSize(10).text("DAILYFLOW  /  MANAGEMENT INTELLIGENCE");
     doc.moveDown(0.5);
-    doc.fillColor(COLORS.ink).font("Helvetica-Bold").fontSize(24).text("Daily Executive Brief");
+    doc.fillColor(COLORS.ink).font("Helvetica-Bold").fontSize(24).text(meta.title);
     doc
       .fillColor(COLORS.muted)
       .font("Helvetica")
       .fontSize(9)
-      .text(`${date} · Confidential · Planned work only · AI-assisted insights`);
+      .text(`${rangeLabel} · Confidential · Planned work only · AI-assisted insights`);
     doc.moveDown(1.2);
 
     // Snapshot KPIs
@@ -172,11 +197,27 @@ r.get(
     const contentWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
     const boxWidth = (contentWidth - gap * 3) / 4;
     drawKpi(doc, 48, startY, boxWidth, "Active employees", snapshot.activeEmployees);
-    drawKpi(doc, 48 + (boxWidth + gap), startY, boxWidth, "Sheets submitted", `${snapshot.submitted} / ${snapshot.activeEmployees}`);
+    drawKpi(
+      doc,
+      48 + (boxWidth + gap),
+      startY,
+      boxWidth,
+      multiDay ? "Employees with entries" : "Sheets submitted",
+      `${snapshot.submitted} / ${snapshot.activeEmployees}`
+    );
     drawKpi(doc, 48 + (boxWidth + gap) * 2, startY, boxWidth, "Tasks planned", snapshot.tasksPlanned);
     drawKpi(doc, 48 + (boxWidth + gap) * 3, startY, boxWidth, "Planned time", `${snapshot.totalHours.toFixed(1)} h`);
     doc.y = startY + 58;
     doc.x = doc.page.margins.left;
+    if (multiDay) {
+      doc
+        .font("Helvetica")
+        .fontSize(8.5)
+        .fillColor(COLORS.muted)
+        .text(
+          `Average ${snapshot.avgDailyHours.toFixed(1)} planned hours per day across ${days} days; entries were logged on ${snapshot.daysCovered} of ${days} days.`
+        );
+    }
 
     // AI narrative + actionable insights
     sectionTitle(doc, "AI executive summary & action plan");
@@ -185,25 +226,41 @@ r.get(
     // Participation
     sectionTitle(doc, "Planning participation");
     doc.font("Helvetica").fontSize(10).fillColor(COLORS.body);
+    const periodPhrase = multiDay ? `between ${startDate} and ${endDate}` : "for this date";
     if (participation.missing === 0) {
-      doc.text(`All ${snapshot.activeEmployees} active employees have at least one task record for this date.`);
+      doc.text(
+        multiDay
+          ? `All ${snapshot.activeEmployees} active employees have at least one task record between ${startDate} and ${endDate}.`
+          : `All ${snapshot.activeEmployees} active employees have at least one task record for this date.`
+      );
     } else {
       doc.text(
-        `${participation.missing} active employee${participation.missing === 1 ? "" : "s"} have no task records for this date. ` +
+        `${participation.missing} active employee${participation.missing === 1 ? "" : "s"} have no task records ${periodPhrase}. ` +
           "Follow up with the relevant employees or managers."
       );
-      if (participation.missingEmployees.length) {
-        const names = participation.missingEmployees.map((u) => `${u.name} (${u.department})`).join(", ");
-        const more = participation.missing > participation.missingEmployees.length ? ", …" : "";
-        doc.moveDown(0.3);
-        doc.fillColor(COLORS.muted).fontSize(9).text(`Not submitted: ${names}${more}`);
-      }
+    }
+    if (multiDay) {
+      doc.moveDown(0.3);
+      doc
+        .font("Helvetica")
+        .fontSize(10)
+        .fillColor(COLORS.body)
+        .text(
+          `Entries cover ${participation.daysCovered} of ${days} days. On average, ${participation.avgDailySubmitted} of ${snapshot.activeEmployees} employees logged tasks per day (${participation.avgDailySubmissionRate.toFixed(1)}% daily coverage).`
+        );
+    }
+    if (participation.missingEmployees.length) {
+      const names = participation.missingEmployees.map((u) => `${u.name} (${u.department})`).join(", ");
+      const more = participation.missing > participation.missingEmployees.length ? ", ..." : "";
+      doc.moveDown(0.3);
+      doc.fillColor(COLORS.muted).fontSize(9).text(`Not submitted: ${names}${more}`);
     }
 
     // Category breakdown (same math as before: hours to 2 decimals, share to 1 decimal)
     sectionTitle(doc, "Planned work by category");
+    const emptyPeriodText = multiDay ? "No tasks were planned in this period." : "No tasks were planned for this date.";
     if (categories.length === 0) {
-      doc.font("Helvetica").fontSize(10).fillColor(COLORS.body).text("No tasks were planned for this date.");
+      doc.font("Helvetica").fontSize(10).fillColor(COLORS.body).text(emptyPeriodText);
     } else {
       for (const c of categories) {
         doc
@@ -217,7 +274,7 @@ r.get(
     // Department breakdown (same math as categories)
     sectionTitle(doc, "Planned work by department");
     if (departments.length === 0) {
-      doc.font("Helvetica").fontSize(10).fillColor(COLORS.body).text("No tasks were planned for this date.");
+      doc.font("Helvetica").fontSize(10).fillColor(COLORS.body).text(emptyPeriodText);
     } else {
       for (const d of departments) {
         doc
@@ -234,16 +291,20 @@ r.get(
       .fontSize(8)
       .fillColor(COLORS.muted)
       .text(
-        "Notes: Insights are AI-assisted and grounded only in the planned work data in this report. Planned minutes are " +
-          "self-reported plans, not verified actual time or a measure of individual productivity. Status-based delay " +
-          "signals depend on employees updating task status."
+        "Notes: Insights are AI-assisted (with rule-based fallback) and grounded only in the planned work data in this report. " +
+          "Planned minutes are self-reported plans, not verified actual time or a measure of individual productivity. " +
+          "Status-based delay signals depend on employees updating task status."
       );
 
     addFooters(doc);
 
     logActivity("CEO PDF generated", {
       userId: String(req.user._id),
-      date,
+      date: startDate === endDate ? startDate : `${startDate} to ${endDate}`,
+      reportType: type,
+      startDate,
+      endDate,
+      days,
       activeEmployees: snapshot.activeEmployees,
       submitted: snapshot.submitted,
       tasks: snapshot.tasksPlanned,

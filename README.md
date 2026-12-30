@@ -1,7 +1,7 @@
 # DailyFlow — Daily work planning (MERN)
 
 DailyFlow is a React + Vite frontend, Express API and MongoDB database for planning and reviewing daily work.
-Employees plan their day, administrators maintain any employee's sheet, and a CEO can generate an executive PDF brief.
+Employees plan their day, administrators maintain any employee's sheet, and a CEO can generate daily, weekly, monthly or custom-range executive PDF briefs.
 
 ## Requirements
 - Windows 10/11 (or any OS with Node.js)
@@ -263,7 +263,7 @@ Or promote via mongosh: `db.users.updateOne({ email: "user@example.com" }, { $se
 - Employees see and edit only their own tasks; admins can maintain any employee's sheet
 - Lock rules: past dates locked, future dates open, today auto-locks at 10:30 IST; admin manual lock/unlock overrides
 - Admin employee management, project directory, CSV import/export with duplicate detection and batch undo
-- CEO-only AI-assisted PDF executive brief (`/api/reports/ceo.pdf`) with participation, category/department percentages and actionable insights
+- CEO-only AI-assisted PDF executive briefs (`/api/reports/ceo.pdf`) for daily, weekly (past 7 days), monthly (past 30 days) or custom date ranges, aggregating participation, category/department percentages and actionable insights across every day in the period
 - Structured `[AUDIT]` logging for requests and key actions
 - Unit tests via `node --test`
 
@@ -294,7 +294,10 @@ Unit tests cover date validation, minutes validation, lock rules, CSV escaping a
 | `POST /api/tasks/lock/:date`, `POST /api/tasks/unlock/:date` | admin | Manual sheet lock override |
 | `GET /api/users`, `POST /api/users`, `PATCH /api/users/:id` | admin | Employee accounts |
 | `GET/POST /api/projects`, `PATCH /api/projects/:id` | signed-in / admin | Project directory |
-| `GET /api/reports/ceo.pdf?date=YYYY-MM-DD` | CEO | AI-assisted executive PDF brief with actionable insights |
+| `GET /api/reports/ceo.pdf?date=YYYY-MM-DD` | CEO | Daily AI-assisted executive PDF brief with actionable insights |
+| `GET /api/reports/ceo.pdf?type=weekly&date=YYYY-MM-DD` | CEO | Weekly brief for the 7 days ending on `date` |
+| `GET /api/reports/ceo.pdf?type=monthly&date=YYYY-MM-DD` | CEO | Monthly brief for the 30 days ending on `date` |
+| `GET /api/reports/ceo.pdf?type=custom&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` | CEO | Custom-range brief (inclusive, max 366 days) |
 | `GET /api/data/export.csv` | admin, CEO | CSV export |
 | `POST /api/data/import` | admin | CSV import with dedup and batch id |
 | `GET /api/data/import/batches`, `DELETE /api/data/import/batches/:batchId` | admin | Recent import batches / undo |
@@ -302,8 +305,10 @@ Unit tests cover date validation, minutes validation, lock rules, CSV escaping a
 
 ## Important notes / next steps
 - Planned minutes are self-reported plans, not verified actual time or a productivity measure.
-- The CEO brief keeps deterministic participation, category and department percentages; its actionable insights are
-  AI-generated strictly from a compact JSON summary of the report data (with a rule-based fallback if AI is unavailable).
+- The CEO brief keeps deterministic participation, category and department percentages aggregated over the chosen period;
+  its actionable insights are AI-generated strictly from a compact JSON summary of the report data (with a rule-based
+  fallback if AI is unavailable). Weekly ends on the selected date and covers the past 7 days (inclusive); monthly ends
+  on the selected date and covers the past 30 days (inclusive); custom ranges are inclusive and capped at 366 days.
   The AI flags long-running work, delays, repetitive time-consuming tasks, workload concentration and participation gaps.
 - Email delivery, leave calendars, custom manager scopes, persisted audit-log collections and report history
   remain future enhancements. `logActivity` in `backend/src/middleware/audit.js` is the place to swap in a DB sink.
