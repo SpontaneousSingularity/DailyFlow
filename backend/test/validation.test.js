@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   LIMITS,
+  COMPANIES,
   isPlainObject,
   isValidEmail,
   isValidObjectId,
@@ -46,4 +47,8 @@ test("isValidTimeRange rejects equal and reversed times", () => {
   assert.equal(isValidTimeRange("09:00", "10:00"), true);
   assert.equal(isValidTimeRange("10:00", "10:00"), false);
   assert.equal(isValidTimeRange("10:01", "10:00"), false);
+});
+
+test("COMPANIES contains the two supported companies", () => {
+  assert.deepEqual(COMPANIES, ["Dynovo Global Solutions", "BSSco"]);
 });

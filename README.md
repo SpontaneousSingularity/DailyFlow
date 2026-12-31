@@ -217,7 +217,8 @@ powershell -ExecutionPolicy Bypass -File scripts\backup-dailyflow.ps1
 6. Use **Lock date** when finished to prevent further employee edits.
 
 Other admin capabilities:
-- **Employees**: create/edit accounts, set roles/departments, reset passwords, activate/deactivate users.
+- **Employees**: create/edit accounts, select company (**Dynovo Global Solutions** or **BSSco**) and
+  department, set roles, reset passwords, activate/deactivate users.
   The last active admin cannot be demoted or deactivated.
 - **Sheet dashboard → Historical data**: import CSV, undo an import batch, export CSV by date range/employee.
 - **Projects**: admins can create/edit projects and assign multiple people to the same project.

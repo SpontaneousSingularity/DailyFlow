@@ -70,7 +70,8 @@ const newTask = () => ({
   project: "",
   status: "Planned"
 });
-const blankEmployee = { name: "", email: "", password: "DemoPass123", role: "employee", department: "" };
+const COMPANIES = ["Dynovo Global Solutions", "BSSco"];
+const blankEmployee = { name: "", email: "", password: "DemoPass123", role: "employee", department: "", company: "" };
 const blankProject = { projectNumber: "", title: "", people: [] };
 
 const TAB_META = {
@@ -1166,6 +1167,10 @@ export default function App() {
       notify("error", "Department must be 80 characters or less.");
       return;
     }
+    if (!COMPANIES.includes(String(employee.company || "").trim())) {
+      notify("error", "Select a company.");
+      return;
+    }
     if ((!editEmployee || employee.password) && (employee.password.length < 8 || employee.password.length > 128)) {
       notify("error", "Password must be 8 to 128 characters.");
       return;
@@ -1554,7 +1559,7 @@ export default function App() {
     const q = empSearch.trim().toLowerCase();
     if (!q) return users;
     return users.filter((u) =>
-      [u.name, u.email, u.department, u.role].some((v) => String(v || "").toLowerCase().includes(q))
+      [u.name, u.email, u.company, u.department, u.role].some((v) => String(v || "").toLowerCase().includes(q))
     );
   }, [users, empSearch]);
 
@@ -2884,6 +2889,21 @@ export default function App() {
                       onChange={(e) => setEmployee({ ...employee, password: e.target.value })}
                     />
                   </label>
+                  <label className="field">
+                    <span>Company</span>
+                    <select
+                      required
+                      value={employee.company}
+                      onChange={(e) => setEmployee({ ...employee, company: e.target.value })}
+                    >
+                      <option value="">Select company</option>
+                      {COMPANIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <div className="field">
                     <span>
                       Department <i>Type to search</i>
@@ -2922,7 +2942,7 @@ export default function App() {
                 <div className="input-wrap search">
                   <Search size={16} />
                   <input
-                    placeholder="Search by name, email, department or role"
+                    placeholder="Search by name, email, company, department or role"
                     value={empSearch}
                     onChange={(e) => setEmpSearch(e.target.value)}
                   />
@@ -2940,7 +2960,7 @@ export default function App() {
                         <span className={`role-badge role-${u.role}`}>{u.role}</span>
                       </b>
                       <small>
-                        {u.email} · {u.department || "No department"}
+                        {u.email} ? {u.company || "No company"} ? {u.department || "No department"}
                       </small>
                     </div>
                     <span className={u.active ? "tag active" : "tag inactive"}>{u.active ? "Active" : "Inactive"}</span>
@@ -2953,7 +2973,8 @@ export default function App() {
                             email: u.email,
                             password: "",
                             role: u.role,
-                            department: u.department || ""
+                            department: u.department || "",
+                            company: COMPANIES.includes(u.company) ? u.company : ""
                           });
                           setEditEmployee(u._id);
                           setShowEmployeeForm(true);
@@ -2996,7 +3017,7 @@ export default function App() {
                     <span className={`role-badge role-${profileUser?.role}`}>{profileUser?.role}</span>
                   </h3>
                   <p>
-                    {profileUser?.email} · {profileUser?.department || "No department"}
+                    {profileUser?.email} ? {profileUser?.company || "No company"} ? {profileUser?.department || "No department"}
                   </p>
                 </div>
               </div>
@@ -3010,12 +3031,16 @@ export default function App() {
                   <b>{profileUser?.email}</b>
                 </div>
                 <div className="profile-fact">
+                  <small>Company</small>
+                  <b>{profileUser?.company || "No company"}</b>
+                </div>
+                <div className="profile-fact">
                   <small>Department</small>
                   <b>{profileUser?.department || "No department"}</b>
                 </div>
               </div>
               <p className="muted small-note">
-                Name, email and department are managed by an administrator from Employee management.
+                Name, email, company and department are managed by an administrator from Employee management.
               </p>
             </section>
 

@@ -11,6 +11,8 @@ export const TASK_CATEGORIES = [
 
 export const ROLES = ["employee", "manager", "admin", "ceo"];
 
+export const COMPANIES = ["Dynovo Global Solutions", "BSSco"];
+
 export const LIMITS = {
   title: 240,
   withPeople: 240,
@@ -18,6 +20,7 @@ export const LIMITS = {
   name: 120,
   email: 254,
   department: 80,
+  company: 80,
   projectNumber: 60,
   projectTitle: 160,
   passwordMin: 8,

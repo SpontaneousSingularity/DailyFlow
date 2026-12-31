@@ -45,7 +45,8 @@ r.post(
         name: user.name,
         email: user.email,
         role: user.role,
-        department: user.department
+        department: user.department,
+        company: user.company || ""
       }
     });
   })
@@ -58,7 +59,8 @@ r.get("/me", auth, (req, res) => {
       name: req.user.name,
       email: req.user.email,
       role: req.user.role,
-      department: req.user.department
+      department: req.user.department,
+      company: req.user.company || ""
     }
   });
 });

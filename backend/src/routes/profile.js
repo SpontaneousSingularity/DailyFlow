@@ -18,7 +18,8 @@ function profileUser(user) {
     name: user.name,
     email: user.email,
     role: user.role,
-    department: user.department || ""
+    department: user.department || "",
+    company: user.company || ""
   };
 }
 

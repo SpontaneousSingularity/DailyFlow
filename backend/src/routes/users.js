@@ -8,6 +8,7 @@ import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
 import {
   ROLES,
+  COMPANIES,
   LIMITS,
   isValidEmail,
   isValidObjectId,
@@ -20,7 +21,7 @@ r.use(auth);
 r.get(
   "/directory",
   asyncHandler(async (req, res) => {
-    const users = await User.find({ active: true }).select("name department role").sort({ name: 1 }).lean();
+    const users = await User.find({ active: true }).select("name department role company").sort({ name: 1 }).lean();
     res.json({ users });
   })
 );
@@ -34,8 +35,16 @@ function publicUser(u) {
     email: u.email,
     role: u.role,
     department: u.department,
+    company: u.company || "",
     active: u.active
   };
+}
+
+function validateCompany(company) {
+  if (typeof company !== "string") return { error: "Select a company." };
+  const name = company.trim();
+  if (!COMPANIES.includes(name)) return { error: `Select a valid company: ${COMPANIES.join(" or ")}.` };
+  return { value: name };
 }
 
 async function validateDepartment(department) {
@@ -62,7 +71,7 @@ r.get(
 r.post(
   "/",
   asyncHandler(async (req, res) => {
-    const { name, email, password, role = "employee", department = "" } = req.body;
+    const { name, email, password, role = "employee", department = "", company } = req.body;
     if (typeof name !== "string" || !name.trim()) {
       return res.status(400).json({ message: "Name is required." });
     }
@@ -80,6 +89,8 @@ r.post(
     if (typeof role !== "string" || !ROLES.includes(role)) {
       return res.status(400).json({ message: "Invalid role." });
     }
+    const companyCheck = validateCompany(company);
+    if (companyCheck.error) return res.status(400).json({ message: companyCheck.error });
     const departmentCheck = await validateDepartment(department);
     if (departmentCheck.error) return res.status(400).json({ message: departmentCheck.error });
 
@@ -89,7 +100,8 @@ r.post(
         email: email.toLowerCase().trim(),
         passwordHash: await bcrypt.hash(password, 12),
         role,
-        department: departmentCheck.value
+        department: departmentCheck.value,
+        company: companyCheck.value
       });
       logActivity("User created", { userId: String(req.user._id), targetUserId: String(u._id), role });
       res.status(201).json({ user: publicUser(u) });
@@ -104,7 +116,7 @@ r.patch(
   "/:id",
   asyncHandler(async (req, res) => {
     if (!isValidObjectId(req.params.id)) return res.sendStatus(404);
-    const { name, email, password, role, department, active } = req.body;
+    const { name, email, password, role, department, company, active } = req.body;
     const u = await User.findById(req.params.id.trim());
     if (!u) return res.sendStatus(404);
     const wasAdmin = u.role === "admin";
@@ -134,6 +146,11 @@ r.patch(
       const departmentCheck = await validateDepartment(department);
       if (departmentCheck.error) return res.status(400).json({ message: departmentCheck.error });
       u.department = departmentCheck.value;
+    }
+    if (company !== undefined) {
+      const companyCheck = validateCompany(company);
+      if (companyCheck.error) return res.status(400).json({ message: companyCheck.error });
+      u.company = companyCheck.value;
     }
     if (active !== undefined) {
       if (typeof active !== "boolean") {
