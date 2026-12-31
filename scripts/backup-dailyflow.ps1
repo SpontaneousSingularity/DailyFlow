@@ -1,7 +1,10 @@
 param(
   [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
   [int]$RetentionDays = 30,
-  [switch]$SkipNas
+  [string]$LocalMongoUri = "mongodb://127.0.0.1:27017",
+  [string]$LocalDatabase = "dailyflow",
+  [switch]$SkipNas,
+  [switch]$SkipLocal
 )
 
 $ErrorActionPreference = "Stop"
@@ -61,7 +64,10 @@ try {
   if (-not $uri) { throw "No MongoDB URI available." }
 
   $mongodump = "D:\MongoDB\Tools\100\bin\mongodump.exe"
+  $mongorestore = "D:\MongoDB\Tools\100\bin\mongorestore.exe"
+  $mongosh = "D:\MongoDB\Server\9.0\bin\mongosh.exe"
   if (-not (Test-Path $mongodump)) { throw "mongodump.exe not found at $mongodump" }
+  if (-not $SkipLocal -and -not (Test-Path $mongorestore)) { throw "mongorestore.exe not found at $mongorestore" }
 
   $pcDir = "D:\backups"
   $nasDir = "V:\DailyFlow\Backups"
@@ -81,6 +87,18 @@ try {
   Move-Item -Path $tempFile -Destination $pcFile -Force
   $size = (Get-Item $pcFile).Length
   Write-Log "PC backup created: $pcFile ($size bytes)"
+
+  if (-not $SkipLocal) {
+    Write-Log "Restoring backup into local MongoDB database $LocalDatabase..."
+    & $mongorestore --uri="$LocalMongoUri" --archive="$pcFile" --gzip --drop --nsInclude="$LocalDatabase.*" --quiet 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "mongorestore to local MongoDB failed with exit code $LASTEXITCODE." }
+    if (Test-Path $mongosh) {
+      $counts = & $mongosh --quiet $LocalMongoUri --eval "const d=db.getSiblingDB('$LocalDatabase'); print(['users='+d.getCollection('users').countDocuments({}),'tasks='+d.getCollection('tasks').countDocuments({}),'projects='+d.getCollection('projects').countDocuments({})].join(', '))" 2>$null
+      Write-Log "Local MongoDB backup restored: $LocalMongoUri/$LocalDatabase ($counts)"
+    } else {
+      Write-Log "Local MongoDB backup restored: $LocalMongoUri/$LocalDatabase"
+    }
+  }
 
   if (-not $SkipNas) {
     if (-not (Test-Path "V:\")) {

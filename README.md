@@ -202,6 +202,9 @@ powershell -ExecutionPolicy Bypass -File scripts\backup-dailyflow.ps1
 - Saves a copy to `D:\backups\dailyflow-YYYY-MM-DD.archive.gz` and to the NAS at
   `V:\DailyFlow\Backups\dailyflow-YYYY-MM-DD.archive.gz`, verifies the archive is non-empty and
   the NAS copy size matches, and removes archives older than 30 days.
+- Restores the fresh archive into the local MongoDB database seen in MongoDB Compass at
+  `mongodb://127.0.0.1:27017/dailyflow` using `--drop`, so the local database is refreshed with
+  the latest live data each day. Local MongoDB must be running (`MongoDB` Windows service).
 - Logs each run to `D:\backups\dailyflow-backup.log`. If the NAS is unreachable, the PC copy is
   still kept and a warning is logged.
 - Restore with `mongorestore --uri="<connection string>" --archive="<file>.archive.gz" --gzip --drop`.
