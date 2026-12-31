@@ -289,6 +289,151 @@ async function copyToClipboard(text) {
   return copied;
 }
 
+function ProjectPicker({ value, projects, onChange, disabled }) {
+  const options = useMemo(
+    () => [
+      { value: "", label: "No project" },
+      ...(projects || []).map((p) => ({
+        value: String(p._id),
+        label: `${p.projectNumber} — ${p.title}`,
+        projectNumber: String(p.projectNumber || "")
+      }))
+    ],
+    [projects]
+  );
+  const selectedOption = options.find((o) => o.value === String(value || ""));
+  const selectedLabel = selectedOption?.value ? selectedOption.label : "";
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState(selectedLabel);
+  const [activeIndex, setActiveIndex] = useState(-1);
+
+  useEffect(() => {
+    setQuery(selectedLabel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, projects]);
+
+  const term = open && query.trim().toLowerCase() !== selectedLabel.toLowerCase() ? query.trim().toLowerCase() : "";
+  const filtered = useMemo(() => {
+    if (!term) return options;
+    return options.filter((o) =>
+      o.value ? o.label.toLowerCase().includes(term) || o.projectNumber.toLowerCase().includes(term) : "no project".includes(term)
+    );
+  }, [options, term]);
+
+  function close() {
+    setOpen(false);
+    setActiveIndex(-1);
+  }
+
+  function choose(next) {
+    const option = options.find((o) => o.value === String(next || ""));
+    onChange(next);
+    setQuery(option?.value ? option.label : "");
+    close();
+  }
+
+  function restore() {
+    setQuery(selectedLabel);
+    close();
+  }
+
+  function commitTyped() {
+    const raw = query.trim().toLowerCase();
+    if (!raw) return choose("");
+    const match =
+      options.find((o) => o.value && o.label.toLowerCase() === raw) ||
+      options.find((o) => o.value && o.projectNumber.toLowerCase() === raw);
+    if (match) return choose(match.value);
+    restore();
+  }
+
+  function handleKeyDown(e) {
+    if (disabled) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActiveIndex(filtered.length ? 0 : -1);
+        return;
+      }
+      setActiveIndex((i) => (filtered.length ? (i + 1) % filtered.length : -1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActiveIndex(filtered.length ? filtered.length - 1 : -1);
+        return;
+      }
+      setActiveIndex((i) => (filtered.length ? (i <= 0 ? filtered.length - 1 : i - 1) : -1));
+    } else if (e.key === "Enter" && open) {
+      e.preventDefault();
+      if (filtered[activeIndex]) choose(filtered[activeIndex].value);
+      else if (filtered.length === 1) choose(filtered[0].value);
+      else commitTyped();
+    } else if (e.key === "Escape" && open) {
+      e.preventDefault();
+      restore();
+    }
+  }
+
+  return (
+    <div className="suggestion-wrap department-picker project-picker">
+      <input
+        id="task-project"
+        autoComplete="off"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls="task-project-options"
+        aria-activedescendant={
+          activeIndex >= 0 && filtered[activeIndex] ? `task-project-option-${activeIndex}` : undefined
+        }
+        placeholder="Search project ID or title"
+        value={query}
+        disabled={disabled}
+        onFocus={() => {
+          if (disabled) return;
+          setOpen(true);
+          setActiveIndex(-1);
+        }}
+        onChange={(e) => {
+          if (disabled) return;
+          setQuery(e.target.value);
+          setOpen(true);
+          setActiveIndex(-1);
+        }}
+        onKeyDown={handleKeyDown}
+        onBlur={() => {
+          if (open) commitTyped();
+        }}
+      />
+      {open && !disabled && (
+        <div className="suggestion-menu" id="task-project-options" role="listbox">
+          {filtered.length === 0 && (
+            <div className="suggestion-state">No projects match "{query.trim()}".</div>
+          )}
+          {filtered.map((o, idx) => (
+            <button
+              type="button"
+              role="option"
+              id={`task-project-option-${idx}`}
+              aria-selected={o.value === String(value || "")}
+              key={o.value || "__none"}
+              className={`suggestion-item ${idx === activeIndex ? "active" : ""}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setActiveIndex(idx)}
+              onClick={() => choose(o.value)}
+            >
+              <span>{o.label}</span>
+              {o.value === String(value || "") && <small>Selected</small>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DepartmentPicker({ value, departments, onChange }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(value || "");
@@ -2904,21 +3049,17 @@ export default function App() {
                     </select>
                   </label>
 
-                  <label className="field">
-                    <span>Project</span>
-                    <select
+                  <div className="field">
+                    <span>
+                      Project <i>Type to search</i>
+                    </span>
+                    <ProjectPicker
                       value={form.project}
+                      projects={projects}
                       disabled={locked}
-                      onChange={(e) => setForm({ ...form, project: e.target.value })}
-                    >
-                      <option value="">No project</option>
-                      {projects.map((p) => (
-                        <option key={p._id} value={p._id}>
-                          {p.projectNumber} · {p.title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      onChange={(project) => setForm({ ...form, project })}
+                    />
+                  </div>
 
                   <label className="field">
                     <span>
