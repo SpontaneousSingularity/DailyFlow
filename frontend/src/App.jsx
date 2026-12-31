@@ -2594,11 +2594,7 @@ export default function App() {
           </button>
         </div>
 
-        <div className="sidebar-context">
-          <span className="sidebar-context-mark"><span /></span>
-          <div><b>Workspace</b><small>DailyFlow team hub</small></div>
-          <ChevronRight size={15} />
-        </div>
+       
 
         <nav className="side-nav" aria-label="Main navigation">
           <p className="nav-label">Workspace</p>
