@@ -47,6 +47,7 @@ import {
   Users,
   X
 } from "lucide-react";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { api, getToken, setAuthToken } from "./api";
 
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
@@ -90,6 +91,50 @@ const TAB_META = {
   profile: { title: "My profile", subtitle: "Your account details, login password and personal NAS directory." },
   overview: { title: "Management overview", subtitle: "A quick factual snapshot of planned work for the selected day." }
 };
+
+const TAB_PATHS = {
+  plan: "/plan",
+  inbox: "/inbox",
+  sheet: "/sheet",
+  employees: "/employees",
+  projects: "/projects",
+  directories: "/directories",
+  profile: "/profile",
+  overview: "/overview"
+};
+const PATH_TO_TAB = Object.fromEntries(Object.entries(TAB_PATHS).map(([id, path]) => [path, id]));
+const TAB_ROLES = {
+  plan: null,
+  inbox: null,
+  projects: null,
+  profile: null,
+  overview: ["admin", "ceo"],
+  sheet: ["admin"],
+  employees: ["admin"],
+  directories: ["admin"]
+};
+
+function tabFromPathname(pathname) {
+  const normalized = pathname && pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  return PATH_TO_TAB[normalized] || null;
+}
+
+function canAccessTab(role, tabId) {
+  const allowed = TAB_ROLES[tabId];
+  return !allowed || allowed.includes(role);
+}
+
+function postLoginTarget(from, role) {
+  if (typeof from !== "string" || !from.startsWith("/") || from.startsWith("//")) return "/plan";
+  try {
+    const url = new URL(from, window.location.origin);
+    const routeTab = tabFromPathname(url.pathname);
+    if (routeTab && canAccessTab(role, routeTab)) return `${url.pathname}${url.search}`;
+  } catch {
+    /* invalid target */
+  }
+  return "/plan";
+}
 
 function newDate(date, days) {
   const d = new Date(`${date}T00:00:00Z`);
@@ -422,6 +467,8 @@ function RequestTask({ task }) {
 }
 
 export default function App() {
+  const navigate = useNavigate();
+  const location = useLocation();
   const [token, setToken] = useState(getToken());
   const [user, setUser] = useState(null);
   const [booting, setBooting] = useState(!!getToken());
@@ -435,8 +482,9 @@ export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem("dailyflow_theme") || "light");
   const [navOpen, setNavOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [tab, setTab] = useState("plan");
   const [date, setDate] = useState(initialDate);
+  const routeTab = tabFromPathname(location.pathname);
+  const tab = routeTab || "plan";
   const [tasks, setTasks] = useState([]);
   const [locked, setLocked] = useState(false);
   const [lockInfo, setLockInfo] = useState(null);
@@ -517,6 +565,12 @@ export default function App() {
 
   function notify(type, text) {
     setFlash({ type, text });
+  }
+
+  function setTab(nextTab) {
+    const path = TAB_PATHS[nextTab];
+    if (!path) return;
+    navigate({ pathname: path, search: date ? `?date=${encodeURIComponent(date)}` : "" });
   }
 
   async function load() {
@@ -659,6 +713,12 @@ export default function App() {
     url.searchParams.set("date", date);
     window.history.replaceState({}, "", url);
   }, [date]);
+
+  useEffect(() => {
+    const fromUrl = new URLSearchParams(location.search).get("date");
+    if (fromUrl && isValidDateStr(fromUrl) && fromUrl !== date) setDate(fromUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search]);
 
   useEffect(() => {
     if (!flash) return;
@@ -878,7 +938,7 @@ export default function App() {
     setShowProjectForm(false);
     setProjectSearch("");
     setProjectPersonFilter("");
-    setTab("plan");
+    navigate("/login", { replace: true });
     setSuggestions([]);
     setSuggestionsLoading(false);
     setTemplates([]);
@@ -909,6 +969,7 @@ export default function App() {
       setUser(res.user);
       setToken(res.token);
       setPassword("");
+      navigate(postLoginTarget(location.state?.from, res.user.role), { replace: true });
     } catch (e) {
       notify("error", safeError(e));
     } finally {
@@ -1639,6 +1700,15 @@ export default function App() {
 
   /* ---------------------------------------------------------------- LOGIN */
   if (!token) {
+    if (location.pathname !== "/login") {
+      return (
+        <Navigate
+          to="/login"
+          replace
+          state={{ from: `${location.pathname}${location.search}` }}
+        />
+      );
+    }
     return (
       <div className="auth-page">
         <button
@@ -1783,6 +1853,20 @@ export default function App() {
         <p>Loading your workspace…</p>
       </div>
     );
+  }
+
+  if (user) {
+    const currentTab = tabFromPathname(location.pathname);
+    if (location.pathname === "/login") {
+      return <Navigate to={postLoginTarget(location.state?.from, user.role)} replace />;
+    }
+    if (
+      location.pathname === "/" ||
+      !currentTab ||
+      !canAccessTab(user.role, currentTab)
+    ) {
+      return <Navigate to="/plan" replace />;
+    }
   }
 
   const navButton = (id, label, Icon, badge) => (
