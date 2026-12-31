@@ -577,6 +577,222 @@ function DepartmentPicker({ value, departments, onChange }) {
   );
 }
 
+function CoworkerPicker({
+  selectedIds,
+  people,
+  onChange,
+  disabled,
+  placeholder = "Search people by name or department",
+  disabledPlaceholder = "Working with is unavailable"
+}) {
+  const selectedSet = useMemo(() => new Set((selectedIds || []).map(String)), [selectedIds]);
+  const selectedPeople = useMemo(
+    () => (people || []).filter((person) => selectedSet.has(String(person._id))),
+    [people, selectedSet]
+  );
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const wrapRef = useRef(null);
+
+  const filtered = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) return people || [];
+    return (people || []).filter((person) =>
+      [person.name, person.department, person.company]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(term))
+    );
+  }, [people, query]);
+
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [query, open]);
+
+  useEffect(() => {
+    if (disabled) {
+      setOpen(false);
+      setQuery("");
+      setActiveIndex(-1);
+    }
+  }, [disabled]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (event) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+        setOpen(false);
+        setQuery("");
+        setActiveIndex(-1);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
+
+  function close() {
+    setOpen(false);
+    setQuery("");
+    setActiveIndex(-1);
+  }
+
+  function toggle(id) {
+    const key = String(id);
+    const current = (selectedIds || []).map(String);
+    const next = selectedSet.has(key)
+      ? current.filter((entry) => entry !== key)
+      : [...current, key];
+    onChange([...new Set(next)]);
+  }
+
+  function choose(id) {
+    toggle(id);
+    setQuery("");
+    setActiveIndex(-1);
+  }
+
+  function handleKeyDown(e) {
+    if (disabled) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActiveIndex(filtered.length ? 0 : -1);
+        return;
+      }
+      setActiveIndex((i) => (filtered.length ? (i + 1) % filtered.length : -1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActiveIndex(filtered.length ? filtered.length - 1 : -1);
+        return;
+      }
+      setActiveIndex((i) => (filtered.length ? (i <= 0 ? filtered.length - 1 : i - 1) : -1));
+    } else if (e.key === "Enter" && open) {
+      e.preventDefault();
+      const choice = filtered[activeIndex] || (filtered.length === 1 ? filtered[0] : null);
+      if (choice) choose(choice._id);
+    } else if (e.key === "Escape" && open) {
+      e.preventDefault();
+      close();
+    }
+  }
+
+  return (
+    <div className="coworker-picker">
+      <div className="suggestion-wrap coworker-search" ref={wrapRef}>
+        <Search size={15} aria-hidden="true" />
+        <input
+          id="task-working-with"
+          autoComplete="off"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls="task-working-with-options"
+          aria-activedescendant={
+            activeIndex >= 0 && filtered[activeIndex]
+              ? `task-working-with-option-${activeIndex}`
+              : undefined
+          }
+          placeholder={
+            disabled
+              ? disabledPlaceholder
+              : selectedPeople.length
+                ? "Search to add more people"
+                : placeholder
+          }
+          value={query}
+          disabled={disabled}
+          onFocus={() => {
+            if (disabled) return;
+            setOpen(true);
+            setActiveIndex(-1);
+          }}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setOpen(true);
+            setActiveIndex(-1);
+          }}
+          onKeyDown={handleKeyDown}
+          onBlur={(e) => {
+            const next = e.relatedTarget;
+            if (!next || !wrapRef.current?.contains(next)) close();
+          }}
+        />
+        {open && !disabled && (
+          <div
+            className="suggestion-menu coworker-menu"
+            id="task-working-with-options"
+            role="listbox"
+            aria-multiselectable="true"
+          >
+            {filtered.length === 0 ? (
+              <div className="suggestion-state">
+                {people.length === 0
+                  ? "No other active employees available."
+                  : `No people match "${query.trim()}".`}
+              </div>
+            ) : (
+              filtered.map((person, idx) => {
+                const selected = selectedSet.has(String(person._id));
+                const details = [person.department, person.company].filter(Boolean).join(" · ");
+                return (
+                  <button
+                    type="button"
+                    role="option"
+                    id={`task-working-with-option-${idx}`}
+                    aria-selected={selected}
+                    tabIndex={-1}
+                    key={person._id}
+                    className={`suggestion-item coworker-option ${idx === activeIndex ? "active" : ""} ${
+                      selected ? "is-selected" : ""
+                    }`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => choose(person._id)}
+                  >
+                    <span className="coworker-option-copy">
+                      <span>{person.name}</span>
+                      <small>{details || "No department"}</small>
+                    </span>
+                    {selected && (
+                      <span className="coworker-option-check">
+                        <Check size={13} /> Selected
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+      {selectedPeople.length > 0 && (
+        <div className="coworker-selected" aria-label="Selected people">
+          {selectedPeople.map((person) => (
+            <span className="coworker-chip" key={person._id}>
+              <span className="coworker-chip-copy">
+                <b>{person.name}</b>
+                {person.department ? <small>{person.department}</small> : null}
+              </span>
+              <button
+                type="button"
+                className="coworker-chip-remove"
+                aria-label={`Remove ${person.name}`}
+                disabled={disabled}
+                onClick={() => toggle(person._id)}
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RequestTask({ task }) {
   if (!task) {
     return (
@@ -3135,47 +3351,25 @@ export default function App() {
 
                   <div className="field span-2">
                     <span>
-                      Working with <i>optional — select one or more people; requests are sent</i>
+                      Working with <i>optional — search and select one or more people; requests are sent</i>
                     </span>
-                    <div className="chip-picker coworker-picker" role="group" aria-label="Working with">
-                      {selectablePeople.map((u) => {
-                        const selected = (form.withUserIds || [])
-                          .map(String)
-                          .includes(String(u._id));
-                        return (
-                          <button
-                            type="button"
-                            key={u._id}
-                            className={selected ? "pick-chip selected" : "pick-chip"}
-                            disabled={locked || Boolean(form.withDepartmentId)}
-                            aria-pressed={selected}
-                            onClick={() =>
-                              setForm({
-                                ...form,
-                                withDepartmentId: "",
-                                withUserIds: selected
-                                  ? (form.withUserIds || []).filter(
-                                      (id) => String(id) !== String(u._id)
-                                    )
-                                  : [
-                                      ...new Set([
-                                        ...(form.withUserIds || []).map(String),
-                                        String(u._id)
-                                      ])
-                                    ]
-                              })
-                            }
-                          >
-                            {selected && <CheckCircle2 size={13} />}
-                            {u.name}
-                            {u.department ? ` — ${u.department}` : ""}
-                          </button>
-                        );
-                      })}
-                      {selectablePeople.length === 0 && (
-                        <span className="muted">No other active employees available.</span>
-                      )}
-                    </div>
+                    <CoworkerPicker
+                      selectedIds={form.withUserIds}
+                      people={selectablePeople}
+                      disabled={locked || Boolean(form.withDepartmentId)}
+                      disabledPlaceholder={
+                        locked
+                          ? "Working with is locked"
+                          : "Clear department-wide assignment to pick people"
+                      }
+                      onChange={(withUserIds) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          withDepartmentId: "",
+                          withUserIds
+                        }))
+                      }
+                    />
                     {selectedCoworkers.length > 0 && (
                       <p className="collab-note">
                         <Bell size={13} />

@@ -2105,7 +2105,104 @@ h4 {
   cursor: not-allowed;
 }
 .coworker-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin-top: 6px;
+}
+.coworker-search > svg {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  z-index: 1;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.coworker-search input {
+  padding-left: 37px;
+  padding-right: 13px;
+}
+.coworker-menu {
+  max-height: 260px;
+}
+.coworker-option {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.coworker-option.is-selected {
+  background: var(--primary-soft);
+  border-color: rgba(99, 102, 241, 0.22);
+}
+.coworker-option-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+.coworker-option-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.coworker-selected {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.coworker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid rgba(99, 102, 241, 0.22);
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.coworker-chip-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.coworker-chip-copy b {
+  font-weight: 650;
+}
+.coworker-chip-copy small {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+.coworker-chip-remove {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  transition: background 0.15s ease;
+}
+.coworker-chip-remove:hover:not(:disabled) {
+  background: rgba(99, 102, 241, 0.16);
+}
+.coworker-chip-remove:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .project-grid {
   display: grid;
