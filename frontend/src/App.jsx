@@ -1635,6 +1635,24 @@ export default function App() {
     }
   }
 
+  async function removeProject(p) {
+    if (
+      !confirm(
+        `Delete project "${p.title}" (${p.projectNumber})? Tasks linked to it will stay, but will no longer be linked to a project.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await api(`/projects/${p._id}`, { method: "DELETE" });
+      if (editProjectId === p._id) closeProjectForm();
+      notify("success", "Project deleted.");
+      await load();
+    } catch (e) {
+      notify("error", safeError(e));
+    }
+  }
+
   async function changePassword(e) {
     e.preventDefault();
     if (!passwordForm.current) {
@@ -4320,9 +4338,17 @@ export default function App() {
                           <Users size={13} /> {p.people?.length || 0}
                         </span>
                         {admin && (
-                          <button className="btn btn-ghost btn-sm" onClick={() => startEditProject(p)}>
-                            <Edit3 size={13} /> Edit
-                          </button>
+                          <>
+                            <button className="btn btn-ghost btn-sm" onClick={() => startEditProject(p)}>
+                              <Edit3 size={13} /> Edit
+                            </button>
+                            <button
+                              className="btn btn-ghost btn-sm danger-text"
+                              onClick={() => removeProject(p)}
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>

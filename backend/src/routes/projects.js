@@ -3,6 +3,8 @@ import Project from "../models/Project.js";
 import User from "../models/User.js";
 import Company from "../models/Company.js";
 import Department from "../models/Department.js";
+import Task from "../models/Task.js";
+import TaskTemplate from "../models/TaskTemplate.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
@@ -279,6 +281,28 @@ r.patch(
       if (e.code === 11000) return res.status(409).json({ message: "A project with this number already exists." });
       throw e;
     }
+  })
+);
+
+r.delete(
+  "/:id",
+  allow("admin"),
+  asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) return res.sendStatus(404);
+    const project = await Project.findByIdAndDelete(req.params.id.trim());
+    if (!project) return res.sendStatus(404);
+
+    await Promise.all([
+      Task.updateMany({ project: project._id }, { $set: { project: null } }),
+      TaskTemplate.updateMany({ project: project._id }, { $set: { project: null } })
+    ]);
+
+    logActivity("Project deleted", {
+      userId: String(req.user._id),
+      projectId: String(project._id),
+      projectNumber: project.projectNumber
+    });
+    res.json({ message: "Project deleted." });
   })
 );
 
