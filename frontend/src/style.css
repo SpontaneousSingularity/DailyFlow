@@ -2899,3 +2899,599 @@ h4 {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Company / department administration and per-user project actions */
+.initial-input {
+  max-width: 210px;
+}
+.code-tag {
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+.chip-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 50%;
+}
+.chip-edit:hover {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+.directory-projects-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.directory-projects-head small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ------------------------------------------- UI CONSISTENCY & RESPONSIVENESS */
+:root {
+  --muted: #52627a;
+  --muted-2: #78879e;
+  --control-height: 44px;
+  --control-height-sm: 38px;
+}
+html[data-theme='dark'] {
+  --muted: #9eabc0;
+  --muted-2: #8090a8;
+}
+
+body {
+  font-size: clamp(14px, 0.15vw + 13.65px, 15px);
+  line-height: 1.55;
+  overflow-wrap: break-word;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid rgba(99, 102, 241, 0.32);
+  outline-offset: 2px;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: balance;
+}
+
+.muted {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+/* Buttons: consistent sizing and readable labels */
+.btn {
+  min-height: 40px;
+  padding: 10px 16px;
+  font-size: 13.5px;
+  line-height: 1.2;
+}
+.btn-sm {
+  min-height: 34px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+}
+.icon-btn {
+  width: 38px;
+  height: 38px;
+}
+
+/* Inputs: one visual language for fields and admin toolbars */
+.field {
+  font-size: 12.5px;
+  gap: 7px;
+}
+.field > span {
+  line-height: 1.35;
+}
+.field i {
+  font-size: 11.5px;
+}
+.field input,
+.field select,
+.toolbar > input,
+.toolbar > select {
+  min-height: var(--control-height);
+  height: var(--control-height);
+  padding: 0 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.field.compact input,
+.field.compact select {
+  min-height: var(--control-height-sm);
+  height: var(--control-height-sm);
+  font-size: 13.5px;
+}
+.field input:focus,
+.field select:focus,
+.toolbar > input:focus,
+.toolbar > select:focus {
+  border-color: var(--primary);
+  background: var(--surface);
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.14);
+}
+.field input::placeholder,
+.toolbar > input::placeholder {
+  color: var(--muted-2);
+  opacity: 1;
+}
+.field input:disabled,
+.field select:disabled,
+.field input[readonly] {
+  color: var(--text-2);
+  background: var(--surface-3);
+  cursor: default;
+}
+
+.toolbar {
+  align-items: center;
+  gap: 10px 12px;
+}
+.toolbar > input,
+.toolbar > select {
+  flex: 1 1 220px;
+  min-width: 0;
+  width: auto;
+}
+.toolbar > .initial-input {
+  flex: 0 1 210px;
+  min-width: 150px;
+}
+.toolbar > .btn {
+  flex: 0 0 auto;
+  min-height: var(--control-height);
+}
+.toolbar > .btn-sm {
+  min-height: var(--control-height-sm);
+}
+.input-wrap.search {
+  min-width: 0;
+}
+
+/* Cards, headings and long text */
+.card {
+  padding: clamp(16px, 1.8vw, 24px);
+  border-radius: clamp(16px, 1.4vw, 20px);
+}
+.section-head {
+  gap: 12px 16px;
+  margin-bottom: 18px;
+}
+.section-head h3 {
+  font-size: clamp(15.5px, 0.3vw + 14.8px, 17px);
+  line-height: 1.3;
+}
+.section-head p {
+  max-width: 78ch;
+  font-size: clamp(12.5px, 0.15vw + 12.1px, 13.5px);
+  line-height: 1.55;
+}
+.topbar-title h1 {
+  font-size: clamp(22px, 1.4vw + 17px, 30px);
+  line-height: 1.2;
+}
+.topbar-title p {
+  font-size: clamp(12.5px, 0.15vw + 12.1px, 13.5px);
+  line-height: 1.5;
+}
+.task-title-row b,
+.request-task > b,
+.path-text,
+.employee-info small,
+.directory-person-info small,
+.project-number,
+.member-chip,
+.meta-chip {
+  overflow-wrap: anywhere;
+}
+.project-number {
+  line-height: 1.35;
+  white-space: normal;
+}
+
+/* Admin department/company chips */
+.chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.chip-list .meta-chip {
+  max-width: 100%;
+  padding: 5px 9px 5px 11px;
+  gap: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.code-tag {
+  padding: 1px 7px;
+  font-size: 10.5px;
+  letter-spacing: 0.35px;
+  white-space: nowrap;
+}
+.chip-edit {
+  width: 26px;
+  height: 26px;
+  margin: -2px -4px -2px 0;
+  flex-shrink: 0;
+}
+.chip-edit:hover {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+/* Project and directory cards */
+.project-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+}
+.project-card h4 {
+  font-size: 16px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.project-card-tools,
+.directory-projects-head {
+  min-width: 0;
+}
+.directory-projects-head {
+  gap: 8px 12px;
+}
+.directory-projects-head small {
+  font-size: 11px;
+  line-height: 1.35;
+}
+.project-people-count {
+  font-size: 12px;
+}
+.member-chip {
+  font-size: 12px;
+  line-height: 1.35;
+}
+.directory-person-head {
+  gap: 10px 12px;
+}
+.directory-person-head .count {
+  margin-left: auto;
+}
+.directory-person-head .btn {
+  min-height: 36px;
+}
+.directory-person-info b {
+  font-size: 14px;
+  line-height: 1.35;
+}
+.directory-person-info small,
+.employee-info small {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* Employee rows and actions */
+.employee-row {
+  align-items: flex-start;
+  gap: 10px 14px;
+  padding: 14px 6px;
+}
+.employee-info b {
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+.role-badge,
+.tag,
+.status-badge,
+.request-status {
+  line-height: 1.35;
+}
+.row-actions {
+  align-items: center;
+}
+
+/* Stats and data sections scale smoothly */
+.stat-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 14px;
+}
+.stat-card {
+  min-width: 0;
+}
+.stat-card strong {
+  font-size: clamp(20px, 0.7vw + 17px, 24px);
+}
+.stat-card small {
+  font-size: 11px;
+  line-height: 1.35;
+}
+.stat-card em {
+  font-size: 12px;
+}
+.profile-fact b {
+  font-size: 13.5px;
+}
+.sub-card,
+.path-row,
+.directory-row,
+.request-card {
+  border-radius: 15px;
+}
+.path-text,
+.path-empty,
+.path-editor input {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.path-editor input {
+  min-height: var(--control-height);
+  height: var(--control-height);
+}
+.file-picker {
+  min-height: var(--control-height);
+  font-size: 13px;
+}
+.task-row {
+  align-items: flex-start;
+}
+.task-title-row b {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.request-banner-copy b,
+.request-who b {
+  font-size: 13.5px;
+}
+.request-banner-copy p,
+.request-who small {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* Navigation touch targets */
+.nav-item {
+  min-height: 44px;
+  font-size: 14px;
+}
+.user-menu-item {
+  min-height: 42px;
+  font-size: 13px;
+}
+.date-input input {
+  font-size: 13px;
+}
+
+/* Responsive refinements */
+@media (max-width: 1180px) {
+  .employee-form,
+  .project-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1024px) {
+  .main {
+    padding: 18px 16px 30px;
+  }
+  .profile-grid,
+  .overview-grid,
+  .workspace-grid {
+    grid-template-columns: 1fr;
+  }
+  .directory-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .directory-filters .input-wrap.search {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .main {
+    padding: 14px 12px 26px;
+  }
+  .card {
+    padding: 16px 14px;
+    border-radius: 16px;
+  }
+  .topbar-title h1 {
+    font-size: clamp(21px, 5.2vw, 24px);
+  }
+  .topbar-actions {
+    gap: 8px;
+  }
+  .date-nav {
+    flex: 1 1 100%;
+  }
+  .data-grid,
+  .directory-filters {
+    grid-template-columns: 1fr;
+  }
+  .directory-filters .input-wrap.search {
+    grid-column: auto;
+  }
+  .project-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  }
+  .toolbar {
+    align-items: stretch;
+  }
+  .toolbar > input,
+  .toolbar > select,
+  .toolbar > .initial-input {
+    flex: 1 1 100%;
+    max-width: none;
+    min-width: 0;
+  }
+  .toolbar > .btn {
+    flex: 1 1 auto;
+    min-height: var(--control-height);
+  }
+  .section-head {
+    align-items: stretch;
+  }
+  .section-head > .button-row,
+  .section-head > .btn {
+    width: 100%;
+  }
+  .directory-person-head .count {
+    margin-left: 0;
+  }
+  .directory-person-head .btn {
+    flex: 1 1 auto;
+  }
+  .employee-row {
+    align-items: flex-start;
+  }
+  .row-actions {
+    width: 100%;
+  }
+  .row-actions .btn {
+    flex: 1 1 140px;
+    min-height: 38px;
+  }
+  .employee-row > .tag {
+    margin-left: auto;
+  }
+  .path-display {
+    align-items: stretch;
+  }
+  .path-text,
+  .path-empty {
+    min-width: 100%;
+  }
+  .path-actions .btn {
+    flex: 1 1 120px;
+    min-height: 38px;
+  }
+  .toast {
+    left: 12px;
+    right: 12px;
+    top: 12px;
+    max-width: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .task-form,
+  .employee-form,
+  .project-form {
+    grid-template-columns: 1fr;
+  }
+  .task-form .span-2,
+  .employee-form .span-2,
+  .project-form .span-2 {
+    grid-column: auto;
+  }
+  .field input,
+  .field select,
+  .toolbar > input,
+  .toolbar > select,
+  .path-editor input {
+    font-size: 16px;
+  }
+  .btn {
+    min-height: 42px;
+  }
+  .btn-sm {
+    min-height: 36px;
+  }
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .directory-person-head {
+    align-items: flex-start;
+  }
+  .directory-person-info {
+    min-width: 0;
+  }
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .stat-card {
+    padding: 14px 12px;
+    gap: 10px;
+  }
+  .stat-icon {
+    width: 36px;
+    height: 36px;
+  }
+  .stat-card strong {
+    font-size: 20px;
+  }
+  .task-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .task-side {
+    justify-content: flex-end;
+  }
+  .auth-card {
+    padding: 26px 20px;
+  }
+}
+
+@media (max-width: 420px) {
+  .stat-grid {
+    grid-template-columns: 1fr;
+  }
+  .topbar-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .topbar-actions > .btn {
+    width: 100%;
+  }
+  .button-row {
+    flex-direction: column;
+  }
+  .button-row .btn {
+    width: 100%;
+  }
+  .section-head > .button-row .btn {
+    flex: 1 1 auto;
+  }
+}

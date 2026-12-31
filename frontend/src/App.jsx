@@ -71,9 +71,10 @@ const newTask = () => ({
   project: "",
   status: "Planned"
 });
-const COMPANIES = ["Dynovo Global Solutions", "BSSco"];
 const blankEmployee = { name: "", email: "", password: "DemoPass123", role: "employee", department: "", company: "" };
-const blankProject = { projectNumber: "", title: "", people: [] };
+const blankProject = { projectNumber: "", title: "", people: [], ownerUserId: "" };
+const blankDepartment = { name: "", initial: "" };
+const blankCompany = { name: "", prefix: "" };
 
 const TAB_META = {
   plan: { title: "Daily plan", subtitle: "Plan and review your work for the selected day." },
@@ -491,8 +492,8 @@ export default function App() {
   const [projects, setProjects] = useState([]);
   const [users, setUsers] = useState([]);
   const [departments, setDepartments] = useState([]);
+  const [companies, setCompanies] = useState([]);
   const [notifications, setNotifications] = useState([]);
-  const [newDepartmentName, setNewDepartmentName] = useState("");
   const [directoryUsers, setDirectoryUsers] = useState([]);
   const [requestsData, setRequestsData] = useState({ incoming: [], outgoing: [] });
   const [requestBusy, setRequestBusy] = useState(null);
@@ -529,6 +530,11 @@ export default function App() {
   const [editProjectId, setEditProjectId] = useState(null);
   const [projectSearch, setProjectSearch] = useState("");
   const [projectPersonFilter, setProjectPersonFilter] = useState("");
+
+  const [departmentForm, setDepartmentForm] = useState({ ...blankDepartment });
+  const [editDepartmentId, setEditDepartmentId] = useState(null);
+  const [companyForm, setCompanyForm] = useState({ ...blankCompany });
+  const [editCompanyId, setEditCompanyId] = useState(null);
 
   const [profile, setProfile] = useState(null);
   const [passwordForm, setPasswordForm] = useState({ current: "", next: "", confirm: "" });
@@ -586,10 +592,12 @@ export default function App() {
         api("/users/directory"),
         api("/requests"),
         api("/notifications"),
-        api("/profile")
+        api("/profile"),
+        api("/departments"),
+        api("/companies")
       ];
       if (me.user.role === "admin") {
-        requests.push(api("/users"), api("/data/import/batches"), api("/departments"), api("/projects/directories"));
+        requests.push(api("/users"), api("/data/import/batches"), api("/projects/directories"));
       }
       const [
         plan,
@@ -598,9 +606,10 @@ export default function App() {
         requestRes,
         notificationsRes,
         profileRes,
+        departmentsRes,
+        companiesRes,
         usersRes,
         batchesRes,
-        departmentsRes,
         directoriesRes
       ] = await Promise.all(requests);
 
@@ -612,9 +621,10 @@ export default function App() {
       setRequestsData(requestRes || { incoming: [], outgoing: [] });
       setNotifications(notificationsRes?.notifications || []);
       setProfile(profileRes || null);
+      setDepartments(departmentsRes?.departments || []);
+      setCompanies(companiesRes?.companies || []);
       if (usersRes) setUsers(usersRes.users);
       if (batchesRes) setBatches(batchesRes.batches);
-      if (departmentsRes) setDepartments(departmentsRes.departments || []);
       if (directoriesRes) setDirectories(directoriesRes.directories || []);
     } catch (e) {
       if (e.status === 401) {
@@ -914,6 +924,11 @@ export default function App() {
     setTasks([]);
     setUsers([]);
     setDepartments([]);
+    setCompanies([]);
+    setDepartmentForm({ ...blankDepartment });
+    setEditDepartmentId(null);
+    setCompanyForm({ ...blankCompany });
+    setEditCompanyId(null);
     setNotifications([]);
     setDirectoryUsers([]);
     setRequestsData({ incoming: [], outgoing: [] });
@@ -1228,7 +1243,7 @@ export default function App() {
       notify("error", "Department must be 80 characters or less.");
       return;
     }
-    if (!COMPANIES.includes(String(employee.company || "").trim())) {
+    if (!companies.some((c) => c.name === String(employee.company || "").trim())) {
       notify("error", "Select a company.");
       return;
     }
@@ -1268,16 +1283,109 @@ export default function App() {
     }
   }
 
-  function openNewProject() {
-    setProjectForm({ ...blankProject });
+  async function saveDepartment(e) {
+    e.preventDefault();
+    const name = String(departmentForm.name || "").trim();
+    const initial = String(departmentForm.initial || "").trim();
+    if (!name) {
+      notify("error", "Department name is required.");
+      return;
+    }
+    if (name.length > 80) {
+      notify("error", "Department name must be 80 characters or less.");
+      return;
+    }
+    if (!/^[A-Za-z0-9]{1,12}$/.test(initial)) {
+      notify("error", "Department initial must be 1 to 12 letters or numbers.");
+      return;
+    }
+    try {
+      if (editDepartmentId) {
+        await api(`/departments/${editDepartmentId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ name, initial })
+        });
+        notify("success", `Department ${name} updated.`);
+      } else {
+        await api("/departments", { method: "POST", body: JSON.stringify({ name, initial }) });
+        notify("success", `Department ${name} created.`);
+      }
+      setDepartmentForm({ ...blankDepartment });
+      setEditDepartmentId(null);
+      await load();
+    } catch (err) {
+      notify("error", safeError(err));
+    }
+  }
+
+  async function saveCompany(e) {
+    e.preventDefault();
+    const name = String(companyForm.name || "").trim();
+    const prefix = String(companyForm.prefix || "").trim();
+    if (!name) {
+      notify("error", "Company name is required.");
+      return;
+    }
+    if (name.length > 80) {
+      notify("error", "Company name must be 80 characters or less.");
+      return;
+    }
+    if (!/^[A-Za-z0-9]{1,20}$/.test(prefix)) {
+      notify("error", "Company prefix must be 1 to 20 letters or numbers.");
+      return;
+    }
+    try {
+      if (editCompanyId) {
+        await api(`/companies/${editCompanyId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ name, prefix })
+        });
+        notify("success", `Company ${name} updated.`);
+      } else {
+        await api("/companies", { method: "POST", body: JSON.stringify({ name, prefix }) });
+        notify("success", `Company ${name} created.`);
+      }
+      setCompanyForm({ ...blankCompany });
+      setEditCompanyId(null);
+      await load();
+    } catch (err) {
+      notify("error", safeError(err));
+    }
+  }
+
+  function projectNumberPreview(ownerUserId) {
+    const peopleList = admin ? users : directoryUsers;
+    const owner = peopleList.find((u) => String(u._id) === String(ownerUserId));
+    if (!owner) return "";
+    const company = companies.find((c) => c.name === owner.company);
+    const department = departments.find((d) => d.name === owner.department);
+    const initial = String(department?.initial || "").trim().toUpperCase();
+    if (!company || !initial) return "";
+    const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(`^${escapeRegex(company.prefix)}_${escapeRegex(initial)}_(\\d+)$`);
+    let maxSequence = 0;
+    for (const project of projects) {
+      const match = String(project.projectNumber || "").match(pattern);
+      if (match) maxSequence = Math.max(maxSequence, Number(match[1]) || 0);
+    }
+    return `${company.prefix}_${initial}_${String(maxSequence + 1).padStart(3, "0")}`;
+  }
+
+  function openNewProject(userId = "") {
+    const ownerUserId = userId ? String(userId) : "";
+    setProjectForm({ ...blankProject, ownerUserId, people: ownerUserId ? [ownerUserId] : [] });
     setEditProjectId(null);
     setShowProjectForm(true);
+    if (tab !== "projects") setTab("projects");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function startEditProject(p) {
+    const ownerUserId = String(p.owner?._id || p.owner || p.people?.[0]?._id || p.people?.[0] || "");
     setProjectForm({
       projectNumber: p.projectNumber || "",
       title: p.title || "",
+      ownerUserId,
       people: (p.people || []).map((m) => (typeof m === "string" ? m : m._id))
     });
     setEditProjectId(p._id);
@@ -1293,26 +1401,31 @@ export default function App() {
 
   async function saveProject(e) {
     e.preventDefault();
-    const projectNumber = String(projectForm.projectNumber || "").trim();
     const projectTitle = String(projectForm.title || "").trim();
-    if (!projectNumber || !projectTitle) {
-      notify("error", "Project number and title are required.");
-      return;
-    }
-    if (projectNumber.length > 60) {
-      notify("error", "Project number must be 60 characters or less.");
+    const ownerUserId = admin
+      ? String(projectForm.ownerUserId || "")
+      : String(user?.id || user?._id || "");
+    if (!projectTitle) {
+      notify("error", "Project title is required.");
       return;
     }
     if (projectTitle.length > 160) {
       notify("error", "Project title must be 160 characters or less.");
       return;
     }
+    if (!ownerUserId) {
+      notify("error", "Select the user this project belongs to.");
+      return;
+    }
+    const people = [...new Set(projectForm.people.map(String))];
+    if (!people.includes(ownerUserId)) people.unshift(ownerUserId);
+    const payload = { title: projectTitle, ownerUserId, people };
     try {
       if (editProjectId) {
-        await api(`/projects/${editProjectId}`, { method: "PATCH", body: JSON.stringify(projectForm) });
+        await api(`/projects/${editProjectId}`, { method: "PATCH", body: JSON.stringify(payload) });
         notify("success", "Project updated.");
       } else {
-        await api("/projects", { method: "POST", body: JSON.stringify(projectForm) });
+        await api("/projects", { method: "POST", body: JSON.stringify(payload) });
         notify("success", "Project created.");
       }
       closeProjectForm();
@@ -2893,31 +3006,116 @@ export default function App() {
               <div className="section-head">
                 <div>
                   <h3><Users size={18} /> Departments <span className="count">{departments.length}</span></h3>
-                  <p>Create departments used in employee profiles and department-wide task assignment.</p>
+                  <p>Create departments with their project initial. Used in employee profiles and department-wide task assignment.</p>
                 </div>
               </div>
-              <form className="toolbar" onSubmit={async (e) => {
-                e.preventDefault();
-                const name = newDepartmentName.trim();
-                if (!name) {
-                  notify("error", "Department name is required.");
-                  return;
-                }
-                if (name.length > 80) {
-                  notify("error", "Department name must be 80 characters or less.");
-                  return;
-                }
-                try {
-                  await api("/departments", { method: "POST", body: JSON.stringify({ name }) });
-                  setNewDepartmentName("");
-                  notify("success", `Department ${name} created.`);
-                  await load();
-                } catch (err) { notify("error", safeError(err)); }
-              }}>
-                <input aria-label="New department name" placeholder="New department name" value={newDepartmentName} onChange={(e) => setNewDepartmentName(e.target.value)} />
-                <button className="btn btn-primary" type="submit"><Plus size={15} /> Add department</button>
+              <form className="toolbar" onSubmit={saveDepartment}>
+                <input
+                  aria-label="Department name"
+                  placeholder="Department name"
+                  value={departmentForm.name}
+                  onChange={(e) => setDepartmentForm({ ...departmentForm, name: e.target.value })}
+                />
+                <input
+                  aria-label="Department initial"
+                  placeholder="Initial (e.g. HR)"
+                  className="initial-input"
+                  maxLength={12}
+                  value={departmentForm.initial}
+                  onChange={(e) => setDepartmentForm({ ...departmentForm, initial: e.target.value })}
+                />
+                <button className="btn btn-primary" type="submit">
+                  <Plus size={15} /> {editDepartmentId ? "Save department" : "Add department"}
+                </button>
+                {editDepartmentId && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => {
+                      setEditDepartmentId(null);
+                      setDepartmentForm({ ...blankDepartment });
+                    }}
+                  >
+                    Cancel
+                  </button>
+                )}
               </form>
-              <div className="chip-list">{departments.map((d) => <span className="meta-chip" key={d._id}>{d.name}</span>)}</div>
+              <div className="chip-list">
+                {departments.map((d) => (
+                  <span className="meta-chip" key={d._id}>
+                    {d.name} <b className="code-tag">{d.initial || "—"}</b>
+                    <button
+                      type="button"
+                      className="chip-edit"
+                      aria-label={`Edit department ${d.name}`}
+                      onClick={() => {
+                        setEditDepartmentId(d._id);
+                        setDepartmentForm({ name: d.name || "", initial: d.initial || "" });
+                      }}
+                    >
+                      <Edit3 size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </section>
+
+            <section className="card">
+              <div className="section-head">
+                <div>
+                  <h3><FolderKanban size={18} /> Companies <span className="count">{companies.length}</span></h3>
+                  <p>Manage company names and project prefixes. Project numbers use prefix + department initial + sequence.</p>
+                </div>
+              </div>
+              <form className="toolbar" onSubmit={saveCompany}>
+                <input
+                  aria-label="Company name"
+                  placeholder="Company name"
+                  value={companyForm.name}
+                  onChange={(e) => setCompanyForm({ ...companyForm, name: e.target.value })}
+                />
+                <input
+                  aria-label="Company project prefix"
+                  placeholder="Project prefix (e.g. DYN)"
+                  className="initial-input"
+                  maxLength={20}
+                  value={companyForm.prefix}
+                  onChange={(e) => setCompanyForm({ ...companyForm, prefix: e.target.value })}
+                />
+                <button className="btn btn-primary" type="submit">
+                  <Plus size={15} /> {editCompanyId ? "Save company" : "Add company"}
+                </button>
+                {editCompanyId && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => {
+                      setEditCompanyId(null);
+                      setCompanyForm({ ...blankCompany });
+                    }}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </form>
+              <div className="chip-list">
+                {companies.map((c) => (
+                  <span className="meta-chip" key={c._id}>
+                    {c.name} <b className="code-tag">{c.prefix}</b>
+                    <button
+                      type="button"
+                      className="chip-edit"
+                      aria-label={`Edit company ${c.name}`}
+                      onClick={() => {
+                        setEditCompanyId(c._id);
+                        setCompanyForm({ name: c.name || "", prefix: c.prefix || "" });
+                      }}
+                    >
+                      <Edit3 size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
             </section>
 
             <section className="card">
@@ -2981,9 +3179,9 @@ export default function App() {
                       onChange={(e) => setEmployee({ ...employee, company: e.target.value })}
                     >
                       <option value="">Select company</option>
-                      {COMPANIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
+                      {companies.map((c) => (
+                        <option key={c._id} value={c.name}>
+                          {c.name}
                         </option>
                       ))}
                     </select>
@@ -3058,7 +3256,7 @@ export default function App() {
                             password: "",
                             role: u.role,
                             department: u.department || "",
-                            company: COMPANIES.includes(u.company) ? u.company : ""
+                            company: companies.some((c) => c.name === u.company) ? u.company : ""
                           });
                           setEditEmployee(u._id);
                           setShowEmployeeForm(true);
@@ -3208,9 +3406,18 @@ export default function App() {
                     )}
                   </article>
                   <div className="directory-projects">
-                    <small>
-                      Assigned projects <span className="count">{profileProjects.length}</span>
-                    </small>
+                    <div className="directory-projects-head">
+                      <small>
+                        Assigned projects <span className="count">{profileProjects.length}</span>
+                      </small>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => openNewProject(profileUser?.id || profileUser?._id)}
+                      >
+                        <Plus size={14} /> Add project
+                      </button>
+                    </div>
                     {profileProjects.length === 0 ? (
                       <span className="muted">
                         No projects assigned yet. Ask an administrator to add you to a project.
@@ -3361,7 +3568,16 @@ export default function App() {
                           )}
                         </article>
                         <div className="directory-projects">
-                          <small>Assigned projects</small>
+                          <div className="directory-projects-head">
+                            <small>Assigned projects</small>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => openNewProject(row.user._id)}
+                            >
+                              <Plus size={14} /> Add project
+                            </button>
+                          </div>
                           {row.projects.length === 0 ? (
                             <span className="muted">No projects assigned</span>
                           ) : (
@@ -3548,38 +3764,71 @@ export default function App() {
                   </h3>
                   <p>Project number, title and associated people. Several people can work on the same project.</p>
                 </div>
-                {admin && (
-                  <div className="button-row">
+                <div className="button-row">
+                  {admin && (
                     <button className="btn btn-ghost" onClick={() => setTab("directories")}>
                       <HardDrive size={16} /> Project directories
                     </button>
-                    <button className="btn btn-primary" onClick={openNewProject}>
-                      <Plus size={16} /> Add project
-                    </button>
-                  </div>
-                )}
+                  )}
+                  <button className="btn btn-primary" onClick={() => openNewProject()}>
+                    <Plus size={16} /> Add project
+                  </button>
+                </div>
               </div>
 
-              {admin && showProjectForm && (
+              {showProjectForm && (
                 <form className="task-form project-form" onSubmit={saveProject}>
                   <div className="form-banner span-2">
                     <b>{editProjectId ? "Edit project" : "New project"}</b>
                     <span>
                       {editProjectId
                         ? "Update project details or change who works on it."
-                        : "Choose the people who should be associated with this project."}
+                        : "Project numbers are generated automatically from company prefix, department initial and sequence."}
                     </span>
                   </div>
                   <label className="field">
-                    <span>Project number</span>
-                    <input
-                      required
-                      placeholder="e.g. PRJ-001"
-                      value={projectForm.projectNumber}
-                      onChange={(e) => setProjectForm({ ...projectForm, projectNumber: e.target.value })}
-                    />
+                    <span>Project for</span>
+                    {admin ? (
+                      <select
+                        required
+                        value={projectForm.ownerUserId}
+                        onChange={(e) => {
+                          const ownerUserId = e.target.value;
+                          setProjectForm({
+                            ...projectForm,
+                            ownerUserId,
+                            people: ownerUserId
+                              ? [...new Set([ownerUserId, ...projectForm.people])]
+                              : projectForm.people
+                          });
+                        }}
+                      >
+                        <option value="">Select user</option>
+                        {users.map((u) => (
+                          <option key={u._id} value={u._id}>
+                            {u.name}
+                            {u.company ? ` · ${u.company}` : " · No company"}
+                            {u.department ? ` · ${u.department}` : " · No department"}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input readOnly value={user?.name || ""} />
+                    )}
                   </label>
                   <label className="field">
+                    <span>Project number <i>auto-generated</i></span>
+                    <input
+                      readOnly
+                      value={
+                        editProjectId
+                          ? projectForm.projectNumber
+                          : projectNumberPreview(admin ? projectForm.ownerUserId : user?.id || user?._id) ||
+                            "Select a user with company and department"
+                      }
+                    />
+                  </label>
+                  <label className="field span-2">
                     <span>Project title</span>
                     <input
                       required
@@ -3588,36 +3837,38 @@ export default function App() {
                       onChange={(e) => setProjectForm({ ...projectForm, title: e.target.value })}
                     />
                   </label>
-                  <div className="field span-2">
-                    <span>
-                      People <i>optional · select everyone who works on this project</i>
-                    </span>
-                    <div className="chip-picker">
-                      {users.map((u) => {
-                        const selected = projectForm.people.includes(u._id);
-                        return (
-                          <button
-                            type="button"
-                            key={u._id}
-                            className={selected ? "pick-chip selected" : "pick-chip"}
-                            onClick={() =>
-                              setProjectForm({
-                                ...projectForm,
-                                people: selected
-                                  ? projectForm.people.filter((id) => id !== u._id)
-                                  : [...projectForm.people, u._id]
-                              })
-                            }
-                          >
-                            {selected && <CheckCircle2 size={13} />}
-                            {u.name}
-                            {u.department ? ` · ${u.department}` : ""}
-                          </button>
-                        );
-                      })}
-                      {users.length === 0 && <span className="muted">No users available.</span>}
+                  {admin && (
+                    <div className="field span-2">
+                      <span>
+                        People <i>optional · select everyone who works on this project</i>
+                      </span>
+                      <div className="chip-picker">
+                        {users.map((u) => {
+                          const selected = projectForm.people.includes(u._id);
+                          return (
+                            <button
+                              type="button"
+                              key={u._id}
+                              className={selected ? "pick-chip selected" : "pick-chip"}
+                              onClick={() =>
+                                setProjectForm({
+                                  ...projectForm,
+                                  people: selected
+                                    ? projectForm.people.filter((id) => id !== u._id)
+                                    : [...projectForm.people, u._id]
+                                })
+                              }
+                            >
+                              {selected && <CheckCircle2 size={13} />}
+                              {u.name}
+                              {u.department ? ` · ${u.department}` : ""}
+                            </button>
+                          );
+                        })}
+                        {users.length === 0 && <span className="muted">No users available.</span>}
+                      </div>
                     </div>
-                  </div>
+                  )}
                   <div className="form-actions span-2">
                     <button className="btn btn-primary">
                       {editProjectId ? <CheckCircle2 size={16} /> : <Plus size={16} />}

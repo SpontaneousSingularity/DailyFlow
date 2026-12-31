@@ -1,6 +1,7 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
+import Company from "../models/Company.js";
 import Department from "../models/Department.js";
 import WorkRequest from "../models/WorkRequest.js";
 import { auth, allow } from "../middleware/auth.js";
@@ -8,7 +9,6 @@ import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
 import {
   ROLES,
-  COMPANIES,
   LIMITS,
   isValidEmail,
   isValidObjectId,
@@ -40,10 +40,12 @@ function publicUser(u) {
   };
 }
 
-function validateCompany(company) {
+async function validateCompany(company) {
   if (typeof company !== "string") return { error: "Select a company." };
   const name = company.trim();
-  if (!COMPANIES.includes(name)) return { error: `Select a valid company: ${COMPANIES.join(" or ")}.` };
+  if (!name) return { error: "Select a company." };
+  const existing = await Company.findOne({ name, active: true });
+  if (!existing) return { error: "Select an active company from the company list." };
   return { value: name };
 }
 
@@ -89,7 +91,7 @@ r.post(
     if (typeof role !== "string" || !ROLES.includes(role)) {
       return res.status(400).json({ message: "Invalid role." });
     }
-    const companyCheck = validateCompany(company);
+    const companyCheck = await validateCompany(company);
     if (companyCheck.error) return res.status(400).json({ message: companyCheck.error });
     const departmentCheck = await validateDepartment(department);
     if (departmentCheck.error) return res.status(400).json({ message: departmentCheck.error });
@@ -148,7 +150,7 @@ r.patch(
       u.department = departmentCheck.value;
     }
     if (company !== undefined) {
-      const companyCheck = validateCompany(company);
+      const companyCheck = await validateCompany(company);
       if (companyCheck.error) return res.status(400).json({ message: companyCheck.error });
       u.company = companyCheck.value;
     }

@@ -2,13 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   LIMITS,
-  COMPANIES,
   isPlainObject,
   isValidEmail,
   isValidObjectId,
   isValidPassword,
   isValidTimeRange
 } from "../src/utils/validate.js";
+import {
+  deriveCompanyPrefix,
+  deriveDepartmentInitial,
+  formatProjectNumber,
+  normalizeCompanyPrefix,
+  normalizeDepartmentInitial
+} from "../src/utils/projectCode.js";
 
 test("isValidObjectId accepts only 24-character hex ids", () => {
   assert.equal(isValidObjectId("507f1f77bcf86cd799439011"), true);
@@ -49,6 +55,14 @@ test("isValidTimeRange rejects equal and reversed times", () => {
   assert.equal(isValidTimeRange("10:01", "10:00"), false);
 });
 
-test("COMPANIES contains the two supported companies", () => {
-  assert.deepEqual(COMPANIES, ["Dynovo Global Solutions", "BSSco"]);
+test("project numbers use company prefix, department initial and padded sequence", () => {
+  assert.equal(formatProjectNumber("BSSCo", "HR", 1), "BSSCo_HR_001");
+  assert.equal(formatProjectNumber("DYN", "hr", 12), "DYN_HR_012");
+  assert.equal(formatProjectNumber("DYN", "", 1), null);
+  assert.equal(formatProjectNumber("", "HR", 1), null);
+  assert.equal(normalizeCompanyPrefix(" BSS Co-1 "), "BSSCo1");
+  assert.equal(normalizeDepartmentInitial(" hr "), "HR");
+  assert.equal(deriveCompanyPrefix("Dynovo Global Solutions"), "DGS");
+  assert.equal(deriveDepartmentInitial("HR"), "HR");
+  assert.equal(deriveDepartmentInitial("Automation and BPI"), "AB");
 });

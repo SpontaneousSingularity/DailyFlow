@@ -1,6 +1,8 @@
 import { Router } from "express";
 import Project from "../models/Project.js";
 import User from "../models/User.js";
+import Company from "../models/Company.js";
+import Department from "../models/Department.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
@@ -10,6 +12,7 @@ import {
   normalizeDirectoryPath
 } from "../utils/directories.js";
 import { LIMITS, isValidObjectId } from "../utils/validate.js";
+import { nextProjectNumber, normalizeDepartmentInitial } from "../utils/projectCode.js";
 
 const r = Router();
 r.use(auth);
@@ -32,11 +35,53 @@ async function validatePeople(value) {
   return { value: unique };
 }
 
+async function resolveProjectContext(userId) {
+  if (!isValidObjectId(userId)) return { error: "Select a valid project owner." };
+  const owner = await User.findById(userId.trim());
+  if (!owner) return { error: "Project owner was not found." };
+  if (!owner.active) return { error: "Project owner account is inactive." };
+
+  const companyName = String(owner.company || "").trim();
+  if (!companyName) {
+    return {
+      error: `Assign a company to ${owner.name} before adding a project.`
+    };
+  }
+  const company = await Company.findOne({ name: companyName, active: true });
+  if (!company) {
+    return {
+      error: `Select an active company for ${owner.name} in Employee management before adding a project.`
+    };
+  }
+
+  const departmentName = String(owner.department || "").trim();
+  if (!departmentName) {
+    return {
+      error: `Assign a department to ${owner.name} before adding a project.`
+    };
+  }
+  const department = await Department.findOne({ name: departmentName, active: true });
+  if (!department) {
+    return {
+      error: `Select an active department for ${owner.name} before adding a project.`
+    };
+  }
+  const initial = normalizeDepartmentInitial(department.initial);
+  if (!initial) {
+    return {
+      error: `Add an initial for the ${department.name} department before creating projects.`
+    };
+  }
+
+  return { owner, company, department, initial };
+}
+
 r.get(
   "/",
   asyncHandler(async (req, res) => {
     const projects = await Project.find({ active: true })
       .populate("people", "name department")
+      .populate("owner", "name department company")
       .sort("projectNumber");
     res.json({ projects });
   })
@@ -105,43 +150,70 @@ r.put(
 
 r.post(
   "/",
-  allow("admin"),
   asyncHandler(async (req, res) => {
-    const projectNumber = typeof req.body?.projectNumber === "string" ? req.body.projectNumber.trim() : "";
+    const isAdmin = req.user.role === "admin";
     const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
-    if (!projectNumber || !title) {
-      return res.status(400).json({ message: "Project number and title are required." });
-    }
-    if (projectNumber.length > LIMITS.projectNumber) {
-      return res
-        .status(400)
-        .json({ message: `Project number must be ${LIMITS.projectNumber} characters or less.` });
+    if (!title) {
+      return res.status(400).json({ message: "Project title is required." });
     }
     if (title.length > LIMITS.projectTitle) {
       return res
         .status(400)
         .json({ message: `Project title must be ${LIMITS.projectTitle} characters or less.` });
     }
-    const peopleCheck = await validatePeople(req.body?.people);
-    if (peopleCheck.error) return res.status(400).json({ message: peopleCheck.error });
 
-    try {
-      const p = await Project.create({
-        projectNumber,
-        title,
-        people: peopleCheck.value || []
-      });
-      const populated = await p.populate("people", "name department");
-      logActivity("Project created", {
-        userId: String(req.user._id),
-        projectId: String(p._id),
-        projectNumber
-      });
-      res.status(201).json({ project: populated });
-    } catch (e) {
-      if (e.code === 11000) return res.status(409).json({ message: "A project with this number already exists." });
-      throw e;
+    const requestedPeople = isAdmin ? req.body?.people : [String(req.user._id)];
+    const peopleCheck = await validatePeople(requestedPeople);
+    if (peopleCheck.error) return res.status(400).json({ message: peopleCheck.error });
+    let peopleIds = peopleCheck.value || [];
+
+    let ownerId = isAdmin
+      ? typeof req.body?.ownerUserId === "string"
+        ? req.body.ownerUserId.trim()
+        : peopleIds[0] || ""
+      : String(req.user._id);
+    if (!ownerId) {
+      return res.status(400).json({ message: "Select the user this project belongs to." });
     }
+    const context = await resolveProjectContext(ownerId);
+    if (context.error) return res.status(400).json({ message: context.error });
+    if (!peopleIds.includes(String(context.owner._id))) {
+      peopleIds = [String(context.owner._id), ...peopleIds];
+    }
+
+    let created = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const projectNumber = await nextProjectNumber({
+        prefix: context.company.prefix,
+        initial: context.initial
+      });
+      try {
+        created = await Project.create({
+          projectNumber,
+          title,
+          people: peopleIds,
+          owner: context.owner._id,
+          company: context.company.name,
+          department: context.department.name
+        });
+        break;
+      } catch (e) {
+        if (e.code === 11000 && attempt < 3) continue;
+        if (e.code === 11000) {
+          return res.status(409).json({ message: "Could not allocate a unique project number. Try again." });
+        }
+        throw e;
+      }
+    }
+
+    await created.populate("people", "name department");
+    await created.populate("owner", "name department company");
+    logActivity("Project created", {
+      userId: String(req.user._id),
+      projectId: String(created._id),
+      projectNumber: created.projectNumber
+    });
+    res.status(201).json({ project: created });
   })
 );
 
@@ -165,22 +237,30 @@ r.patch(
       }
       p.title = title;
     }
-    if (req.body.projectNumber !== undefined) {
-      if (typeof req.body.projectNumber !== "string" || !req.body.projectNumber.trim()) {
-        return res.status(400).json({ message: "Project number is required." });
-      }
-      const projectNumber = req.body.projectNumber.trim();
-      if (projectNumber.length > LIMITS.projectNumber) {
-        return res
-          .status(400)
-          .json({ message: `Project number must be ${LIMITS.projectNumber} characters or less.` });
-      }
-      p.projectNumber = projectNumber;
-    }
     if (req.body.people !== undefined) {
       const peopleCheck = await validatePeople(req.body.people);
       if (peopleCheck.error) return res.status(400).json({ message: peopleCheck.error });
       p.people = peopleCheck.value;
+    }
+    if (req.body.ownerUserId !== undefined) {
+      const ownerId = typeof req.body.ownerUserId === "string" ? req.body.ownerUserId.trim() : "";
+      if (!ownerId) return res.status(400).json({ message: "Select the user this project belongs to." });
+      const currentOwnerId = String(p.owner || p.people?.[0] || "");
+      if (ownerId !== currentOwnerId) {
+        const context = await resolveProjectContext(ownerId);
+        if (context.error) return res.status(400).json({ message: context.error });
+
+        p.owner = context.owner._id;
+        p.company = context.company.name;
+        p.department = context.department.name;
+        if (!p.people.some((id) => String(id) === String(context.owner._id))) {
+          p.people.push(context.owner._id);
+        }
+        p.projectNumber = await nextProjectNumber({
+          prefix: context.company.prefix,
+          initial: context.initial
+        });
+      }
     }
     if (req.body.active !== undefined) {
       if (typeof req.body.active !== "boolean") {
@@ -192,6 +272,7 @@ r.patch(
     try {
       await p.save();
       await p.populate("people", "name department");
+      await p.populate("owner", "name department company");
       logActivity("Project updated", { userId: String(req.user._id), projectId: String(p._id) });
       res.json({ project: p });
     } catch (e) {

@@ -11,8 +11,6 @@ export const TASK_CATEGORIES = [
 
 export const ROLES = ["employee", "manager", "admin", "ceo"];
 
-export const COMPANIES = ["Dynovo Global Solutions", "BSSco"];
-
 export const LIMITS = {
   title: 240,
   withPeople: 240,

@@ -1,13 +1,25 @@
 import { Router } from "express";
 import Department from "../models/Department.js";
 import User from "../models/User.js";
+import Project from "../models/Project.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
 import { LIMITS, isValidObjectId } from "../utils/validate.js";
+import { deriveDepartmentInitial, normalizeDepartmentInitial } from "../utils/projectCode.js";
 
 const r = Router();
 r.use(auth);
+
+function validateInitial(value) {
+  if (typeof value !== "string") return { error: "Department initial is required." };
+  const raw = value.trim();
+  if (!raw) return { error: "Department initial is required." };
+  if (!/^[A-Za-z0-9]{1,12}$/.test(raw)) {
+    return { error: "Department initial must be 1 to 12 letters or numbers." };
+  }
+  return { value: normalizeDepartmentInitial(raw) };
+}
 
 // Import existing department names from user records without changing existing assignments.
 r.get(
@@ -16,7 +28,20 @@ r.get(
     const existing = await User.distinct("department", { department: { $nin: ["", null] } });
     for (const raw of existing) {
       const name = String(raw || "").trim();
-      if (name) await Department.updateOne({ name }, { $setOnInsert: { name, active: true } }, { upsert: true });
+      if (!name) continue;
+      await Department.updateOne(
+        { name },
+        { $setOnInsert: { name, initial: deriveDepartmentInitial(name), active: true } },
+        { upsert: true }
+      );
+    }
+    const missingInitial = await Department.find({
+      active: true,
+      $or: [{ initial: { $exists: false } }, { initial: "" }, { initial: null }]
+    });
+    for (const department of missingInitial) {
+      department.initial = deriveDepartmentInitial(department.name);
+      await department.save();
     }
     const departments = await Department.find({ active: true }).sort({ name: 1 }).lean();
     res.json({ departments });
@@ -34,8 +59,10 @@ r.post(
         .status(400)
         .json({ message: `Department name must be ${LIMITS.department} characters or less.` });
     }
+    const initialCheck = validateInitial(req.body?.initial);
+    if (initialCheck.error) return res.status(400).json({ message: initialCheck.error });
     try {
-      const department = await Department.create({ name });
+      const department = await Department.create({ name, initial: initialCheck.value });
       logActivity("Department created", {
         userId: String(req.user._id),
         departmentId: String(department._id)
@@ -54,6 +81,7 @@ r.patch(
     const department = await Department.findById(req.params.id.trim());
     if (!department) return res.sendStatus(404);
     let name = department.name;
+    let initial = department.initial || deriveDepartmentInitial(department.name);
     if (req.body.name !== undefined) {
       if (typeof req.body.name !== "string" || !req.body.name.trim()) {
         return res.status(400).json({ message: "Department name is required." });
@@ -64,6 +92,11 @@ r.patch(
           .status(400)
           .json({ message: `Department name must be ${LIMITS.department} characters or less.` });
       }
+    }
+    if (req.body.initial !== undefined) {
+      const initialCheck = validateInitial(req.body.initial);
+      if (initialCheck.error) return res.status(400).json({ message: initialCheck.error });
+      initial = initialCheck.value;
     }
     if (req.body.active !== undefined) {
       if (typeof req.body.active !== "boolean") {
@@ -81,9 +114,13 @@ r.patch(
     }
     const oldName = department.name;
     department.name = name;
+    department.initial = initial;
     try {
       await department.save();
-      if (oldName !== name) await User.updateMany({ department: oldName }, { $set: { department: name } });
+      if (oldName !== name) {
+        await User.updateMany({ department: oldName }, { $set: { department: name } });
+        await Project.updateMany({ department: oldName }, { $set: { department: name } });
+      }
       logActivity("Department updated", {
         userId: String(req.user._id),
         departmentId: String(department._id)
