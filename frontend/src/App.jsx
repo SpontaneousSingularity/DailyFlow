@@ -90,7 +90,8 @@ const TAB_META = {
     subtitle: "One NAS directory per person, searchable by person and project ID."
   },
   profile: { title: "My profile", subtitle: "Your account details, login password and personal NAS directory." },
-  overview: { title: "Management overview", subtitle: "A quick factual snapshot of planned work for the selected day." }
+  overview: { title: "Management overview", subtitle: "A quick factual snapshot of planned work for the selected day." },
+  workflow: { title: "Task workflow", subtitle: "Move work through planned, in progress and completed stages." }
 };
 
 const TAB_PATHS = {
@@ -101,7 +102,8 @@ const TAB_PATHS = {
   projects: "/projects",
   directories: "/directories",
   profile: "/profile",
-  overview: "/overview"
+  overview: "/overview",
+  workflow: "/workflow"
 };
 const PATH_TO_TAB = Object.fromEntries(Object.entries(TAB_PATHS).map(([id, path]) => [path, id]));
 const TAB_ROLES = {
@@ -110,6 +112,7 @@ const TAB_ROLES = {
   projects: null,
   profile: null,
   overview: ["admin", "ceo"],
+  workflow: null,
   sheet: ["admin"],
   employees: ["admin"],
   directories: ["admin"]
@@ -487,6 +490,9 @@ export default function App() {
   const routeTab = tabFromPathname(location.pathname);
   const tab = routeTab || "plan";
   const [tasks, setTasks] = useState([]);
+  const [showTaskModal, setShowTaskModal] = useState(false);
+  const [statusUpdating, setStatusUpdating] = useState({});
+  const [dragOverStatus, setDragOverStatus] = useState("");
   const [locked, setLocked] = useState(false);
   const [lockInfo, setLockInfo] = useState(null);
   const [projects, setProjects] = useState([]);
@@ -669,6 +675,24 @@ export default function App() {
   useEffect(() => {
     if (!navOpen) setUserMenuOpen(false);
   }, [navOpen]);
+
+  useEffect(() => {
+    if (!showTaskModal) return;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setShowTaskModal(false);
+        setEditing(null);
+        setForm(newTask());
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [showTaskModal]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -992,6 +1016,36 @@ export default function App() {
     }
   }
 
+  async function updateTaskStatus(taskId, nextStatus) {
+    const currentTask = tasks.find((task) => String(task._id) === String(taskId));
+    if (!currentTask || currentTask.status === nextStatus || statusUpdating[taskId]) return;
+    const previousStatus = currentTask.status || "Planned";
+
+    // Update the board immediately; persist the change in the background.
+    setTasks((current) => current.map((task) =>
+      String(task._id) === String(taskId) ? { ...task, status: nextStatus } : task
+    ));
+    setStatusUpdating((current) => ({ ...current, [taskId]: true }));
+
+    try {
+      await api(`/tasks/${taskId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus })
+      });
+    } catch (error) {
+      setTasks((current) => current.map((task) =>
+        String(task._id) === String(taskId) ? { ...task, status: previousStatus } : task
+      ));
+      notify("error", `Couldn't move task. ${safeError(error)}`);
+    } finally {
+      setStatusUpdating((current) => {
+        const next = { ...current };
+        delete next[taskId];
+        return next;
+      });
+    }
+  }
+
   function updateTaskTime(field, value) {
     setForm((current) => {
       const next = { ...current, [field]: value };
@@ -1013,6 +1067,7 @@ export default function App() {
   function startEdit(t) {
     const primaryWith = t.withUsers?.[0];
     setEditing(t._id);
+    setShowTaskModal(true);
     setSuggestionOpen(false);
     setSuggestionIndex(-1);
     setForm({
@@ -1026,7 +1081,6 @@ export default function App() {
       project: t.project?._id || "",
       status: t.status || "Planned"
     });
-    scrollToTaskForm();
   }
 
   async function saveTask(e) {
@@ -1096,6 +1150,7 @@ export default function App() {
       notify("success", message);
       setForm(newTask());
       setEditing(null);
+      setShowTaskModal(false);
       setSuggestionOpen(false);
       setSuggestionIndex(-1);
       setSuggestionsVersion((v) => v + 1);
@@ -1823,7 +1878,7 @@ export default function App() {
       );
     }
     return (
-      <div className="auth-page">
+      <div className="auth-page min-h-screen w-full">
         <button
           className="icon-btn theme-toggle auth-theme"
           onClick={() => setTheme(theme === "light" ? "dark" : "light")}
@@ -1833,124 +1888,106 @@ export default function App() {
           {theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
         </button>
 
-        <section className="auth-hero">
+        <section
+          className="auth-hero"
+          onPointerMove={(event) => {
+            const bounds = event.currentTarget.getBoundingClientRect();
+            const x = ((event.clientX - bounds.left) / bounds.width - 0.5) * 2;
+            const y = ((event.clientY - bounds.top) / bounds.height - 0.5) * 2;
+            event.currentTarget.style.setProperty("--pointer-x", `${x}`);
+            event.currentTarget.style.setProperty("--pointer-y", `${y}`);
+          }}
+          onPointerLeave={(event) => {
+            event.currentTarget.style.setProperty("--pointer-x", "0");
+            event.currentTarget.style.setProperty("--pointer-y", "0");
+          }}
+        >
+          <div className="auth-grid" aria-hidden="true" />
           <div className="auth-orb orb-one" />
           <div className="auth-orb orb-two" />
-          <div className="brand brand-light">
-            <span className="brand-logo">
-              <Sparkles size={20} />
-            </span>
-            <div>
-              <strong>DailyFlow</strong>
-              <small>Work planning, simplified</small>
+          <div className="auth-hero-inner">
+            <div className="brand brand-light">
+              <span className="brand-logo"><Sparkles size={20} /></span>
+              <div><strong>DailyFlow</strong><small>Work planning, simplified</small></div>
             </div>
-          </div>
 
-          <div className="auth-hero-copy">
-            <span className="eyebrow light">DAILY WORK PLANNING</span>
-            <h1>
-              Plan your day.
-              <br />
-              <span className="gradient-text">See the whole picture.</span>
-            </h1>
-            <p>
-              A focused workspace for employees, managers and leadership to plan daily work, keep sheets
-              consistent and review progress at a glance.
-            </p>
-            <ul className="auth-features">
-              <li>
-                <CheckCircle2 size={18} /> Daily planning sheets with planned minutes and categories
-              </li>
-              <li>
-                <Clock3 size={18} /> Automatic 10:30 AM lock with admin override controls
-              </li>
-              <li>
-                <FileText size={18} /> CEO executive briefs and CSV import / export
-              </li>
-            </ul>
-          </div>
-
-          <div className="auth-hero-cards">
-            <div className="mini-card">
-              <span className="mini-icon">
-                <ListChecks size={18} />
-              </span>
-              <div>
-                <b>Structured plans</b>
-                <small>Tasks, time and ownership in one place</small>
+            <div className="auth-hero-copy">
+              <span className="eyebrow light">A CLEARER WAY TO WORK</span>
+              <h1>Make every day<br /><span className="gradient-text">move forward.</span></h1>
+              <p>Bring your plans, people and progress into one calm, organised workspace. Know what matters today — and what comes next.</p>
+              <div className="auth-proof-row">
+                <span><CheckCircle2 size={16} /> Thoughtful daily planning</span>
+                <span><ShieldCheck size={16} /> Secure team workspace</span>
               </div>
             </div>
-            <div className="mini-card offset">
-              <span className="mini-icon violet">
-                <BarChart3 size={18} />
-              </span>
-              <div>
-                <b>Clear overview</b>
-                <small>Participation and planned effort by category</small>
+
+            <div className="auth-preview" aria-label="DailyFlow planning preview">
+              <div className="preview-topline">
+                <div><span className="preview-dot" /><span className="preview-dot" /><span className="preview-dot" /></div>
+                <span>MY WORKSPACE <span className="preview-live">LIVE</span></span>
               </div>
+              <div className="preview-heading"><div><small>THURSDAY · TODAY</small><strong>Your day, in focus.</strong></div><span className="preview-date">31 <small>DEC</small></span></div>
+              <div className="preview-task"><span className="task-check"><Check size={13} /></span><div><b>Review project priorities</b><small>Planning · 09:00 – 09:30</small></div><span className="task-status">Done</span></div>
+              <div className="preview-task"><span className="task-check pending"><Clock3 size={13} /></span><div><b>Build the next milestone</b><small>Development · 10:00 – 12:00</small></div><span className="task-status active">In progress</span></div>
+              <div className="preview-task"><span className="task-check muted-check"><CalendarDays size={13} /></span><div><b>Team progress check-in</b><small>Team · 14:30 – 15:00</small></div><span className="task-status upcoming">Upcoming</span></div>
+              <div className="preview-progress"><div><span>Daily progress</span><b>68%</b></div><span className="progress-track"><i /></span></div>
             </div>
+            <div className="auth-hero-footer"><span>PLAN WITH CLARITY.</span><span>DO GREAT WORK.</span><span>REPEAT.</span></div>
           </div>
         </section>
 
         <section className="auth-panel">
-          <form className="auth-card" onSubmit={login}>
-            <div className="auth-card-head">
-              <span className="eyebrow">WELCOME BACK</span>
-              <h2>Sign in to DailyFlow</h2>
-              <p>Use your work email and password to continue.</p>
+          <div className="auth-panel-inner">
+            <div className="auth-mobile-brand">
+              <span className="brand-logo"><Sparkles size={19} /></span><strong>DailyFlow</strong>
             </div>
-
-            {flash && (
-              <div className={`alert ${flash.type}`}>
-                <AlertTriangle size={16} />
-                <span>{flash.text}</span>
+            <form className="auth-card" onSubmit={login}>
+              <div className="auth-card-head">
+                <span className="eyebrow">YOUR WORKSPACE AWAITS</span>
+                <h2>Welcome back</h2>
+                <p>Sign in with your work account to pick up where you left off.</p>
               </div>
-            )}
 
-            <label className="field">
-              <span>Work email</span>
-              <div className="input-wrap">
-                <Mail size={16} />
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@company.com"
-                  autoComplete="username"
-                  required
-                />
-              </div>
-            </label>
+              {flash && (
+                <div className={`alert ${flash.type}`}>
+                  <AlertTriangle size={16} /><span>{flash.text}</span>
+                </div>
+              )}
 
-            <label className="field">
-              <span>Password</span>
-              <div className="input-wrap">
-                <KeyRound size={16} />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  autoComplete="current-password"
-                  required
-                />
-                <button
-                  type="button"
-                  className="peek"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </label>
+              <label className="field">
+                <span>Work email</span>
+                <div className="input-wrap">
+                  <Mail size={16} />
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" autoComplete="username" required />
+                </div>
+              </label>
 
-            <button className="btn btn-primary full" disabled={busy}>
-              {busy ? <Loader2 size={17} className="spin" /> : <ArrowUpRight size={17} />}
-              {busy ? "Signing in…" : "Sign in"}
-            </button>
-            <p className="auth-foot">Need an account? Ask your DailyFlow administrator.</p>
-          </form>
+              <label className="field">
+                <span>Password</span>
+                <div className="input-wrap">
+                  <KeyRound size={16} />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    autoComplete="current-password"
+                    required
+                  />
+                  <button type="button" className="peek" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? "Hide password" : "Show password"}>
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </label>
+
+              <button className="btn btn-primary full auth-submit" disabled={busy}>
+                {busy ? <span className="css-loader" aria-hidden="true" /> : <ArrowUpRight size={17} />}
+                {busy ? "Signing you in…" : "Sign in to DailyFlow"}
+              </button>
+              <p className="auth-foot">Need an account? Ask your DailyFlow administrator.</p>
+            </form>
+            <div className="auth-security"><ShieldCheck size={15} /> Your workspace is protected and private.</div>
+          </div>
         </section>
       </div>
     );
@@ -2148,9 +2185,16 @@ export default function App() {
           </button>
         </div>
 
+        <div className="sidebar-context">
+          <span className="sidebar-context-mark"><span /></span>
+          <div><b>Workspace</b><small>DailyFlow team hub</small></div>
+          <ChevronRight size={15} />
+        </div>
+
         <nav className="side-nav" aria-label="Main navigation">
           <p className="nav-label">Workspace</p>
           {navButton("plan", "Daily plan", ClipboardList)}
+          {navButton("workflow", "Task workflow", Layers)}
           {navButton("inbox", "Inbox", Bell, inboxBadge || null)}
           {navButton("projects", "Projects", FolderKanban, projects.length || null)}
           {canOversee && navButton("overview", "Management overview", BarChart3)}
@@ -2174,6 +2218,11 @@ export default function App() {
             <ArrowUpRight size={16} />
           </button>
         )}
+
+        <div className="sidebar-status">
+          <span className="sidebar-status-dot" />
+          <span><b>Workspace active</b><small>Your team space is ready</small></span>
+        </div>
 
         <div className="sidebar-foot" ref={userMenuRef}>
           {userMenuOpen && (
@@ -2322,8 +2371,53 @@ export default function App() {
               </section>
             )}
 
+            {admin && tab === "sheet" && !filterUser ? (
+              <section className="sheet-folders-page">
+                <div className="sheet-folders-heading">
+                  <div>
+                    <span className="eyebrow">EMPLOYEE WORKSPACE</span>
+                    <h2>Planning sheets</h2>
+                    <p>Select an employee folder to open and review their daily planning sheet.</p>
+                  </div>
+                  <div className="sheet-folder-total"><Users size={16} /> {users.length} employees</div>
+                </div>
+                {users.length === 0 ? (
+                  <div className="card empty-state">
+                    <span className="empty-icon"><FolderKanban size={25} /></span>
+                    <b>No employee folders yet</b>
+                    <p>Create an employee account to see their planning sheet here.</p>
+                  </div>
+                ) : (
+                  <div className="sheet-folder-grid">
+                    {users.map((person, index) => (
+                      <button
+                        type="button"
+                        className="sheet-folder-card"
+                        key={person._id}
+                        style={{ "--folder-delay": `${Math.min(index, 12) * 35}ms` }}
+                        onClick={() => setFilterUser(person._id)}
+                      >
+                        <span className="sheet-folder-art"><FolderKanban size={25} /></span>
+                        <span className="sheet-folder-info">
+                          <b>{person.name}</b>
+                          <small>{person.department || person.role || "Employee"}</small>
+                          <em>{person.email || "Open planning sheet"}</em>
+                        </span>
+                        <span className="sheet-folder-open"><ChevronRight size={17} /></span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <>
             {admin && (
               <section className="card control-card">
+                {tab === "sheet" && filterUser && (
+                  <button type="button" className="btn btn-ghost" onClick={() => setFilterUser("")}>
+                    <ChevronLeft size={15} /> All employee folders
+                  </button>
+                )}
                 <div className="control-left">
                   <label className="field compact">
                     <span>Employee sheet</span>
@@ -2523,12 +2617,38 @@ export default function App() {
             </section>
 
             <div className="workspace-grid" ref={workspaceRef}>
-              <section className="card form-card">
+              <div className="add-task-launcher">
+                <button
+                  type="button"
+                  className="btn btn-primary add-task-open"
+                  onClick={() => {
+                    setEditing(null);
+                    setForm(newTask());
+                    setShowTaskModal(true);
+                  }}
+                  disabled={locked && !editing}
+                >
+                  <Plus size={16} /> Add task
+                </button>
+              </div>
+
+              {showTaskModal && (<div
+                className="task-modal-backdrop"
+                role="presentation"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) {
+                    setShowTaskModal(false);
+                    setEditing(null);
+                    setForm(newTask());
+                  }
+                }}
+              >
+                <section className="card form-card task-modal" role="dialog" aria-modal="true" aria-labelledby="task-modal-title">
                 <div className="section-head tight">
                   <div>
-                    <h3>
+                    <h3 id="task-modal-title">
                       {editing ? <Edit3 size={18} /> : <Plus size={18} />}
-                      {editing ? "Edit task" : "Add a task"}
+                      {editing ? "Edit task" : "Create a task"}
                     </h3>
                     <p>
                       {admin
@@ -2538,6 +2658,18 @@ export default function App() {
                         : "Start typing to reuse a saved template or a past task."}
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    className="icon-btn task-modal-close"
+                    aria-label="Close add task form"
+                    onClick={() => {
+                      setShowTaskModal(false);
+                      setEditing(null);
+                      setForm(newTask());
+                    }}
+                  >
+                    <X size={17} />
+                  </button>
                 </div>
 
                 {locked && !editing && (
@@ -2899,6 +3031,7 @@ export default function App() {
                   </div>
                 </form>
               </section>
+              </div>)}
 
               <section className="card tasks-card">
                 <div className="section-head">
@@ -2997,10 +3130,11 @@ export default function App() {
                 )}
               </section>
             </div>
+              </>)}
           </>
         )}
 
-        {tab === "employees" && admin && (
+{tab === "employees" && admin && (
           <>
             <section className="card">
               <div className="section-head">
@@ -3598,6 +3732,115 @@ export default function App() {
               </div>
             )}
           </>
+        )}
+
+        {tab === "workflow" && (
+          <section className="card task-board-card workflow-page">
+            <div className="workflow-intro">
+              <div>
+                <span className="eyebrow">WORKSPACE · TASK MANAGEMENT</span>
+                <h2>Move work forward.</h2>
+                <p>Drag any task into its next stage. Updates are saved automatically and reflected in your daily plan.</p>
+              </div>
+              <div className="workflow-date"><CalendarDays size={15} /> {formatLongDate(date)}</div>
+            </div>
+            <div className="section-head task-board-head">
+              <div>
+                <h3><Layers size={18} /> Task pipeline <span className="count">{tasks.length} tasks</span></h3>
+                <p>Drag and drop to change status. You can move tasks backwards too.</p>
+              </div>
+              <div className="board-legend"><span className="board-live-dot" /> Auto-save enabled</div>
+            </div>
+            
+                <div className="section-head task-board-head">
+                  <div>
+                    <h3><Layers size={18} /> Task workflow <span className="count">Live</span></h3>
+                    <p>Drag a task between stages. Changes save automatically.</p>
+                  </div>
+                  <div className="board-legend"><span className="board-live-dot" /> Auto-save enabled</div>
+                </div>
+                <div className="task-board" aria-label="Task workflow board">
+                  {[
+                    { status: "Planned", label: "Planned", icon: CalendarDays, tone: "planned" },
+                    { status: "In Progress", label: "In progress", icon: Timer, tone: "progress" },
+                    { status: "Completed", label: "Completed", icon: CheckCircle2, tone: "completed" },
+                    { status: "Not Completed", label: "Needs attention", icon: AlertTriangle, tone: "attention" }
+                  ].map((column) => {
+                    const columnTasks = tasks.filter((task) =>
+                      (task.status || "Planned") === column.status
+                    );
+                    const ColumnIcon = column.icon;
+                    return (
+                      <div
+                        key={column.status}
+                        className={`task-board-column ${column.tone} ${dragOverStatus === column.status ? "is-drop-target" : ""}`}
+                        onDragOver={(event) => {
+                          event.preventDefault();
+                          event.dataTransfer.dropEffect = "move";
+                          setDragOverStatus(column.status);
+                        }}
+                        onDragLeave={(event) => {
+                          if (!event.currentTarget.contains(event.relatedTarget)) setDragOverStatus("");
+                        }}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          const taskId = event.dataTransfer.getData("text/plain");
+                          setDragOverStatus("");
+                          if (taskId) updateTaskStatus(taskId, column.status);
+                        }}
+                      >
+                        <div className="task-board-column-head">
+                          <span className="board-column-icon"><ColumnIcon size={15} /></span>
+                          <b>{column.label}</b>
+                          <span className="board-count">{columnTasks.length}</span>
+                        </div>
+                        <div className="task-board-column-body">
+                          {columnTasks.length === 0 ? (
+                            <div className="board-empty"><span>Drop tasks here</span></div>
+                          ) : columnTasks.map((task) => (
+                            <article
+                              key={task._id}
+                              className={`board-task ${statusUpdating[task._id] ? "is-saving" : ""}`}
+                              draggable={!statusUpdating[task._id]}
+                              onDragStart={(event) => {
+                                event.dataTransfer.effectAllowed = "move";
+                                event.dataTransfer.setData("text/plain", String(task._id));
+                              }}
+                              onDragEnd={() => setDragOverStatus("")}
+                            >
+                              <div className="board-task-top">
+                                <span className="board-task-category">{task.category || "Task"}</span>
+                                <span className="board-grip" aria-hidden="true">⠿</span>
+                              </div>
+                              <b className="board-task-title">{task.title}</b>
+                              <div className="board-task-foot">
+                                <span><Clock3 size={12} /> {task.plannedMinutes || 0} min</span>
+                                {task.user?.name && <span className="board-task-owner">{initials(task.user.name)}</span>}
+                              </div>
+                              <label className="board-move-label">
+                                <span className="sr-only">Move {task.title} to another stage</span>
+                                <select
+                                  aria-label={`Move ${task.title} to another stage`}
+                                  value={task.status || "Planned"}
+                                  disabled={Boolean(statusUpdating[task._id])}
+                                  onChange={(event) => updateTaskStatus(task._id, event.target.value)}
+                                >
+                                  <option value="Planned">Planned</option>
+                                  <option value="In Progress">In progress</option>
+                                  <option value="Completed">Completed</option>
+                                  <option value="Not Completed">Needs attention</option>
+                                </select>
+                              </label>
+                              {statusUpdating[task._id] && <span className="board-saving">Saving…</span>}
+                            </article>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              
+          </section>
         )}
 
         {tab === "inbox" && (
