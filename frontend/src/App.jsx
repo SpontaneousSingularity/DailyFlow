@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -101,6 +101,22 @@ function reportRange(type, date, start, end) {
   if (type === "monthly") return { start: newDate(date, -29), end: date };
   if (type === "custom") return { start, end };
   return { start: date, end: date };
+}
+
+function isValidDateStr(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function safeError(err) {
+  const message = err && typeof err.message === "string" ? err.message.trim() : "";
+  if (err && err.status >= 500) return "Something went wrong on the server. Please try again.";
+  if (err && err.status === 0) return "Cannot reach the server. Check your connection and try again.";
+  if (!message || message.length > 240 || /[\r\n<>]/.test(message)) {
+    return "Something went wrong. Please check the form and try again.";
+  }
+  return message;
 }
 
 function daySpan(start, end) {
@@ -551,7 +567,7 @@ export default function App() {
         notify("error", "Your session expired. Please sign in again.");
         return;
       }
-      notify("error", e.message);
+      notify("error", safeError(e));
     } finally {
       setBooting(false);
     }
@@ -696,7 +712,7 @@ export default function App() {
       .catch((e) => {
         if (!cancelled) {
           setTemplates([]);
-          if (e.status !== 401) notify("error", e.message);
+          if (e.status !== 401) notify("error", safeError(e));
         }
       })
       .finally(() => {
@@ -730,7 +746,7 @@ export default function App() {
       .catch((e) => {
         if (!cancelled) {
           setSuggestions([]);
-          if (e.status !== 401) notify("error", e.message);
+          if (e.status !== 401) notify("error", safeError(e));
         }
       })
       .finally(() => {
@@ -873,6 +889,15 @@ export default function App() {
 
   async function login(e) {
     e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 254) {
+      notify("error", "Enter a valid email address.");
+      return;
+    }
+    if (!password || password.length > 128) {
+      notify("error", "Enter your password.");
+      return;
+    }
     setBusy(true);
     try {
       const res = await api("/auth/login", {
@@ -884,7 +909,7 @@ export default function App() {
       setToken(res.token);
       setPassword("");
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     } finally {
       setBusy(false);
     }
@@ -943,6 +968,26 @@ export default function App() {
       notify("error", "This sheet is locked. Unlock it before adding tasks.");
       return;
     }
+    if (!statusOnly) {
+      const title = String(form.title || "").trim();
+      if (!title) {
+        notify("error", "Task detail is required.");
+        return;
+      }
+      if (title.length > 240) {
+        notify("error", "Task detail must be 240 characters or less.");
+        return;
+      }
+      if (String(form.withPeople || "").trim().length > 240) {
+        notify("error", "Other people / team must be 240 characters or less.");
+        return;
+      }
+      const minutes = Number(durationMinutes(form.startTime, form.endTime) ?? form.plannedMinutes);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+        notify("error", "Planned minutes must be a whole number from 1 to 1440.");
+        return;
+      }
+    }
     if (!statusOnly && timeRangeInvalid) {
       notify("error", "End time must be after start time.");
       return;
@@ -979,7 +1024,7 @@ export default function App() {
       setSuggestionsVersion((v) => v + 1);
       await load();
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     } finally {
       setSaving(false);
     }
@@ -989,6 +1034,14 @@ export default function App() {
     const title = form.title.trim();
     if (!title) {
       notify("error", "Enter task detail before saving a template.");
+      return;
+    }
+    if (title.length > 240) {
+      notify("error", "Task detail must be 240 characters or less.");
+      return;
+    }
+    if (String(form.withPeople || "").trim().length > 240) {
+      notify("error", "Other people / team must be 240 characters or less.");
       return;
     }
     if (timeRangeInvalid) {
@@ -1022,7 +1075,7 @@ export default function App() {
           : `Template "${title}" saved. It will appear in task detail suggestions.`
       );
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     } finally {
       setTemplateSaving(false);
     }
@@ -1038,7 +1091,7 @@ export default function App() {
       setTemplatesVersion((v) => v + 1);
       notify("success", "Template deleted.");
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     } finally {
       setTemplateBusy(null);
     }
@@ -1056,7 +1109,7 @@ export default function App() {
       setSuggestionsVersion((v) => v + 1);
       await load();
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     }
   }
 
@@ -1073,7 +1126,7 @@ export default function App() {
       }
       await load();
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     } finally {
       setRequestBusy(null);
     }
@@ -1085,12 +1138,38 @@ export default function App() {
       notify("success", action === "lock" ? "Sheet locked." : "Sheet unlocked.");
       await load();
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     }
   }
 
   async function saveEmployee(e) {
     e.preventDefault();
+    const name = String(employee.name || "").trim();
+    const emailValue = String(employee.email || "").trim().toLowerCase();
+    if (!name) {
+      notify("error", "Name is required.");
+      return;
+    }
+    if (name.length > 120) {
+      notify("error", "Name must be 120 characters or less.");
+      return;
+    }
+    if (emailValue.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue)) {
+      notify("error", "Enter a valid email address.");
+      return;
+    }
+    if (!["employee", "manager", "admin", "ceo"].includes(employee.role)) {
+      notify("error", "Select a valid role.");
+      return;
+    }
+    if (String(employee.department || "").trim().length > 80) {
+      notify("error", "Department must be 80 characters or less.");
+      return;
+    }
+    if ((!editEmployee || employee.password) && (employee.password.length < 8 || employee.password.length > 128)) {
+      notify("error", "Password must be 8 to 128 characters.");
+      return;
+    }
     try {
       if (editEmployee) {
         const body = { ...employee };
@@ -1106,7 +1185,7 @@ export default function App() {
       setShowEmployeeForm(false);
       await load();
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     }
   }
 
@@ -1119,7 +1198,7 @@ export default function App() {
       notify("success", u.active ? `${u.name} deactivated.` : `${u.name} activated.`);
       await load();
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     }
   }
 
@@ -1148,6 +1227,20 @@ export default function App() {
 
   async function saveProject(e) {
     e.preventDefault();
+    const projectNumber = String(projectForm.projectNumber || "").trim();
+    const projectTitle = String(projectForm.title || "").trim();
+    if (!projectNumber || !projectTitle) {
+      notify("error", "Project number and title are required.");
+      return;
+    }
+    if (projectNumber.length > 60) {
+      notify("error", "Project number must be 60 characters or less.");
+      return;
+    }
+    if (projectTitle.length > 160) {
+      notify("error", "Project title must be 160 characters or less.");
+      return;
+    }
     try {
       if (editProjectId) {
         await api(`/projects/${editProjectId}`, { method: "PATCH", body: JSON.stringify(projectForm) });
@@ -1159,14 +1252,22 @@ export default function App() {
       closeProjectForm();
       await load();
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     }
   }
 
   async function changePassword(e) {
     e.preventDefault();
-    if (passwordForm.next.length < 8) {
-      notify("error", "New password must be at least 8 characters.");
+    if (!passwordForm.current) {
+      notify("error", "Enter your current password.");
+      return;
+    }
+    if (passwordForm.next.length < 8 || passwordForm.next.length > 128) {
+      notify("error", "New password must be 8 to 128 characters.");
+      return;
+    }
+    if (passwordForm.next === passwordForm.current) {
+      notify("error", "New password must be different from your current password.");
       return;
     }
     if (passwordForm.next !== passwordForm.confirm) {
@@ -1185,7 +1286,7 @@ export default function App() {
       setPasswordForm({ current: "", next: "", confirm: "" });
       notify("success", "Login password updated.");
     } catch (err) {
-      notify("error", err.message);
+      notify("error", safeError(err));
     } finally {
       setPasswordBusy(false);
     }
@@ -1214,15 +1315,23 @@ export default function App() {
   }
 
   async function savePath(key, saveRequest) {
-    setPathBusy(key);
     const value = pathDraft.trim();
+    if (value.length > 1024) {
+      notify("error", "NAS path must be 1024 characters or less.");
+      return;
+    }
+    if (/[\u0000-\u001f\u007f]/.test(value)) {
+      notify("error", "NAS path must be a single line without control characters.");
+      return;
+    }
+    setPathBusy(key);
     try {
       await saveRequest(value);
       cancelEditPath();
       await load();
       notify("success", value ? "NAS path saved." : "NAS path cleared.");
     } catch (err) {
-      notify("error", err.message);
+      notify("error", safeError(err));
     } finally {
       setPathBusy(null);
     }
@@ -1230,8 +1339,8 @@ export default function App() {
 
   async function resetEmployeePassword(e) {
     e.preventDefault();
-    if (resetPassword.length < 8) {
-      notify("error", "New password must be at least 8 characters.");
+    if (resetPassword.length < 8 || resetPassword.length > 128) {
+      notify("error", "New password must be 8 to 128 characters.");
       return;
     }
     if (resetPassword !== resetConfirm) {
@@ -1250,7 +1359,7 @@ export default function App() {
       setResetPassword("");
       setResetConfirm("");
     } catch (err) {
-      notify("error", err.message);
+      notify("error", safeError(err));
     } finally {
       setResetBusy(false);
     }
@@ -1279,7 +1388,11 @@ export default function App() {
 
     if (reportType === "custom") {
       const span = daySpan(reportStart, reportEnd);
-      if (!reportStart || !reportEnd || span < 1) {
+      if (!isValidDateStr(reportStart) || !isValidDateStr(reportEnd)) {
+        notify("error", "Choose a valid start date and end date.");
+        return;
+      }
+      if (span < 1) {
         notify("error", "Start date must be on or before end date.");
         return;
       }
@@ -1310,13 +1423,25 @@ export default function App() {
       setReportOpen(false);
       notify("success", "CEO executive brief downloaded.");
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     } finally {
       setReportBusy(false);
     }
   }
 
   async function exportData() {
+    if (exportFrom && !isValidDateStr(exportFrom)) {
+      notify("error", "From date must be a valid date.");
+      return;
+    }
+    if (exportTo && !isValidDateStr(exportTo)) {
+      notify("error", "To date must be a valid date.");
+      return;
+    }
+    if (exportFrom && exportTo && exportFrom > exportTo) {
+      notify("error", "Start date must be on or before end date.");
+      return;
+    }
     try {
       const q = new URLSearchParams();
       if (exportFrom) q.set("dateFrom", exportFrom);
@@ -1326,7 +1451,7 @@ export default function App() {
       downloadBlob(blob, `DailyFlow_Export_${exportFrom || "all"}_to_${exportTo || "all"}.csv`);
       notify("success", "Export downloaded.");
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     }
   }
 
@@ -1334,16 +1459,27 @@ export default function App() {
     const file = e.target.files?.[0];
     setImportResult(null);
     if (!file) return;
+    if (!/\.csv$/i.test(file.name) && file.type !== "text/csv") {
+      notify("error", "Choose a CSV file.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      notify("error", "CSV file must be 5 MB or smaller.");
+      e.target.value = "";
+      return;
+    }
     try {
       const text = await file.text();
       const rows = parseCSV(text);
       if (!rows.length) throw new Error("No task rows found. Please choose a CSV with a header row.");
+      if (rows.length > 10000) throw new Error("Import is limited to 10,000 rows per batch.");
       setImportRows(rows);
       setImportName(file.name);
     } catch (err) {
       setImportRows([]);
       setImportName("");
-      notify("error", err.message);
+      notify("error", safeError(err));
     }
   }
 
@@ -1367,7 +1503,7 @@ export default function App() {
       setSuggestionsVersion((v) => v + 1);
       await load();
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     }
   }
 
@@ -1380,7 +1516,7 @@ export default function App() {
       setSuggestionsVersion((v) => v + 1);
       await load();
     } catch (e) {
-      notify("error", e.message);
+      notify("error", safeError(e));
     } finally {
       setWorkingBatch(null);
     }
@@ -2674,13 +2810,20 @@ export default function App() {
               <form className="toolbar" onSubmit={async (e) => {
                 e.preventDefault();
                 const name = newDepartmentName.trim();
-                if (!name) return;
+                if (!name) {
+                  notify("error", "Department name is required.");
+                  return;
+                }
+                if (name.length > 80) {
+                  notify("error", "Department name must be 80 characters or less.");
+                  return;
+                }
                 try {
                   await api("/departments", { method: "POST", body: JSON.stringify({ name }) });
                   setNewDepartmentName("");
                   notify("success", `Department ${name} created.`);
                   await load();
-                } catch (err) { notify("error", err.message); }
+                } catch (err) { notify("error", safeError(err)); }
               }}>
                 <input aria-label="New department name" placeholder="New department name" value={newDepartmentName} onChange={(e) => setNewDepartmentName(e.target.value)} />
                 <button className="btn btn-primary" type="submit"><Plus size={15} /> Add department</button>
@@ -3204,7 +3347,7 @@ export default function App() {
                       await api("/notifications/read-all", { method: "POST" });
                       await load();
                     } catch (e) {
-                      notify("error", e.message);
+                      notify("error", safeError(e));
                     }
                   }}
                 >
@@ -3233,7 +3376,7 @@ export default function App() {
                             await api(`/notifications/${n._id}/read`, { method: "POST" });
                             await load();
                           } catch (e) {
-                            notify("error", e.message);
+                            notify("error", safeError(e));
                           }
                         }}
                       >

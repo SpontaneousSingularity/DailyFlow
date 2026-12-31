@@ -191,10 +191,20 @@ When behind a proxy, set `TRUST_PROXY=1` in `backend/.env` so rate limiting sees
 | `AI_BASE_URL`, `AI_TIMEOUT_MS` | Optional OpenAI-compatible endpoint override and timeout (default Groq endpoint, 25s) |
 
 ### 4. Backups
+Daily automatic backup runs through `scripts\backup-dailyflow.ps1` and Windows Task Scheduler
+(`DailyFlow Daily Backup`, every day at 19:00):
 ```powershell
-& 'D:\MongoDB\Server\9.0\bin\mongodump.exe' --db dailyflow --archive='D:\backups\dailyflow-2026-12-29.archive'
+powershell -ExecutionPolicy Bypass -File scripts\backup-dailyflow.ps1
 ```
-Restore with `mongorestore --archive=... --drop`.
+- Dumps the live Atlas `dailyflow` database in compressed archive format using
+  `D:\MongoDB\Tools\100\bin\mongodump.exe`. Credentials are read at runtime from `backend\.env`
+  or the Render service environment and are never written into the script.
+- Saves a copy to `D:\backups\dailyflow-YYYY-MM-DD.archive.gz` and to the NAS at
+  `V:\DailyFlow\Backups\dailyflow-YYYY-MM-DD.archive.gz`, verifies the archive is non-empty and
+  the NAS copy size matches, and removes archives older than 30 days.
+- Logs each run to `D:\backups\dailyflow-backup.log`. If the NAS is unreachable, the PC copy is
+  still kept and a warning is logged.
+- Restore with `mongorestore --uri="<connection string>" --archive="<file>.archive.gz" --gzip --drop`.
 
 ## Temporarily editing data
 ### From the UI (safest)

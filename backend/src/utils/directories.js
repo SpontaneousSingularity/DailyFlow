@@ -1,4 +1,6 @@
-const MAX_PATH_LENGTH = 1024;
+import { LIMITS } from "./validate.js";
+
+const MAX_PATH_LENGTH = LIMITS.directoryPath;
 
 /**
  * Validates and trims a NAS directory path.
@@ -12,8 +14,8 @@ export function normalizeDirectoryPath(value) {
   if (trimmed.length > MAX_PATH_LENGTH) {
     return { error: `NAS path cannot exceed ${MAX_PATH_LENGTH} characters.` };
   }
-  if (/[\u0000\r\n]/.test(trimmed)) {
-    return { error: "NAS path must be a single line." };
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return { error: "NAS path must be a single line without control characters." };
   }
   return { value: trimmed };
 }

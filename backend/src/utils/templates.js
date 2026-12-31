@@ -1,24 +1,35 @@
-import { TASK_CATEGORIES, TASK_STATUSES, normalizeTime, validMinutes } from "./validate.js";
+import {
+  TASK_CATEGORIES,
+  TASK_STATUSES,
+  LIMITS,
+  isPlainObject,
+  isValidTimeRange,
+  normalizeTime,
+  validMinutes
+} from "./validate.js";
 
 /** Collapses whitespace and case so the same task title updates one template. */
 export function templateTitleKey(title) {
   return String(title ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function timeToMinutes(value) {
-  const [hours, minutes] = value.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
 /**
  * Validates and normalizes the task fields saved in a reusable task template.
  * Person/project ids are checked against the database in the route handler.
  */
-export function parseTemplateInput(body = {}) {
-  const title = String(body.title ?? "").trim();
-  if (!title) return { error: "Task detail is required before saving a template." };
-  if (title.length > 240) return { error: "Task detail must be 240 characters or less." };
+export function parseTemplateInput(body) {
+  if (!isPlainObject(body)) return { error: "Invalid template data." };
 
+  if (typeof body.title !== "string") return { error: "Task detail is required before saving a template." };
+  const title = body.title.trim();
+  if (!title) return { error: "Task detail is required before saving a template." };
+  if (title.length > LIMITS.title) {
+    return { error: `Task detail must be ${LIMITS.title} characters or less.` };
+  }
+
+  if (body.category !== undefined && body.category !== null && typeof body.category !== "string") {
+    return { error: "Invalid task category." };
+  }
   const category = String(body.category || "Assignment").trim();
   if (!TASK_CATEGORIES.includes(category)) return { error: "Invalid task category." };
 
@@ -32,12 +43,30 @@ export function parseTemplateInput(body = {}) {
   if (startTime === null || endTime === null) {
     return { error: "Times must use HH:MM (24-hour) or h:mm AM/PM format." };
   }
-  if (startTime && endTime && timeToMinutes(endTime) <= timeToMinutes(startTime)) {
+  if (!isValidTimeRange(startTime, endTime)) {
     return { error: "End time must be after start time." };
   }
 
+  if (body.status !== undefined && body.status !== null && typeof body.status !== "string") {
+    return { error: "Invalid task status." };
+  }
   const status = String(body.status || "Planned");
   if (!TASK_STATUSES.includes(status)) return { error: "Invalid task status." };
+
+  if (body.withPeople !== undefined && body.withPeople !== null && typeof body.withPeople !== "string") {
+    return { error: "Other people / team must be text." };
+  }
+  const withPeople = String(body.withPeople ?? "").trim();
+  if (withPeople.length > LIMITS.withPeople) {
+    return { error: `Other people / team must be ${LIMITS.withPeople} characters or less.` };
+  }
+
+  if (body.withUserId !== undefined && body.withUserId !== null && typeof body.withUserId !== "string") {
+    return { error: "Select another active person to work with." };
+  }
+  if (body.project !== undefined && body.project !== null && typeof body.project !== "string") {
+    return { error: "Selected project was not found." };
+  }
 
   return {
     value: {
@@ -47,7 +76,7 @@ export function parseTemplateInput(body = {}) {
       plannedMinutes,
       startTime,
       endTime,
-      withPeople: String(body.withPeople ?? "").trim(),
+      withPeople,
       withUserId: String(body.withUserId ?? "").trim(),
       project: String(body.project ?? "").trim(),
       status

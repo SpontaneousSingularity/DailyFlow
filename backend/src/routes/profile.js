@@ -5,7 +5,9 @@ import Project from "../models/Project.js";
 import { auth } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
+import { sensitiveLimiter } from "../middleware/rateLimit.js";
 import { normalizeDirectoryPath } from "../utils/directories.js";
+import { isValidPassword, LIMITS } from "../utils/validate.js";
 
 const r = Router();
 r.use(auth);
@@ -41,12 +43,20 @@ r.get(
 
 r.patch(
   "/password",
+  sensitiveLimiter,
   asyncHandler(async (req, res) => {
-    const currentPassword = String(req.body?.currentPassword || "");
-    const newPassword = String(req.body?.newPassword || "");
-    if (!currentPassword) return res.status(400).json({ message: "Enter your current password." });
-    if (newPassword.length < 8) {
-      return res.status(400).json({ message: "New password must be at least 8 characters." });
+    const currentPassword = req.body?.currentPassword;
+    const newPassword = req.body?.newPassword;
+    if (typeof currentPassword !== "string" || !currentPassword) {
+      return res.status(400).json({ message: "Enter your current password." });
+    }
+    if (currentPassword.length > LIMITS.passwordMax) {
+      return res.status(400).json({ message: "Current password is incorrect." });
+    }
+    if (!isValidPassword(newPassword)) {
+      return res
+        .status(400)
+        .json({ message: `New password must be ${LIMITS.passwordMin} to ${LIMITS.passwordMax} characters.` });
     }
 
     const user = await User.findById(req.user._id).select("passwordHash");

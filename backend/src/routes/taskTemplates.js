@@ -1,5 +1,4 @@
 import { Router } from "express";
-import mongoose from "mongoose";
 import TaskTemplate from "../models/TaskTemplate.js";
 import User from "../models/User.js";
 import Project from "../models/Project.js";
@@ -7,6 +6,7 @@ import { auth } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
 import { parseTemplateInput } from "../utils/templates.js";
+import { isValidObjectId } from "../utils/validate.js";
 
 const r = Router();
 r.use(auth);
@@ -37,7 +37,7 @@ r.post(
 
     let withUser = null;
     if (withUserId) {
-      if (!mongoose.isValidObjectId(withUserId) || String(req.user._id) === withUserId) {
+      if (!isValidObjectId(withUserId) || String(req.user._id) === withUserId) {
         return res.status(400).json({ message: "Select another active person to work with." });
       }
       const user = await User.findOne({ _id: withUserId, active: true }).select("_id");
@@ -47,7 +47,7 @@ r.post(
 
     let projectId = null;
     if (project) {
-      if (!mongoose.isValidObjectId(project)) {
+      if (!isValidObjectId(project)) {
         return res.status(400).json({ message: "Selected project was not found." });
       }
       const projectDoc = await Project.findById(project).select("_id");
@@ -81,8 +81,8 @@ r.post(
 r.delete(
   "/:id",
   asyncHandler(async (req, res) => {
-    if (!mongoose.isValidObjectId(req.params.id)) return res.sendStatus(404);
-    const template = await TaskTemplate.findById(req.params.id);
+    if (!isValidObjectId(req.params.id)) return res.sendStatus(404);
+    const template = await TaskTemplate.findById(req.params.id.trim());
     if (!template) return res.sendStatus(404);
     if (String(template.user) !== String(req.user._id)) return res.sendStatus(403);
 

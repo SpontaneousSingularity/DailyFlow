@@ -11,8 +11,16 @@ export const loginLimiter = rateLimit({
 
 export const apiLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
-  limit: 1000,
-  message: { message: "Too many requests from this IP, please try again after an hour." },
+  limit: 3000,
+  message: { message: "Too many requests. Please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
+export const sensitiveLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  limit: 30,
+  message: { message: "Too many attempts. Please try again later." },
   standardHeaders: true,
   legacyHeaders: false
 });

@@ -6,7 +6,17 @@ import Project from "../models/Project.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
-import { TASK_STATUSES, isValidDate, normalizeTime } from "../utils/validate.js";
+import { sensitiveLimiter } from "../middleware/rateLimit.js";
+import {
+  TASK_CATEGORIES,
+  TASK_STATUSES,
+  LIMITS,
+  isPlainObject,
+  isValidDate,
+  isValidObjectId,
+  isValidTimeRange,
+  normalizeTime
+} from "../utils/validate.js";
 
 const r = Router();
 r.use(auth, allow("admin", "ceo"));
@@ -62,7 +72,15 @@ r.get(
       if (dateFrom) filter.date.$gte = dateFrom;
       if (dateTo) filter.date.$lte = dateTo;
     }
-    if (userId) filter.user = userId;
+    if (userId) {
+      if (typeof userId !== "string" || !isValidObjectId(userId)) {
+        return res.status(400).json({ message: "Select a valid employee." });
+      }
+      filter.user = userId.trim();
+    }
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      return res.status(400).json({ message: "Start date must be on or before end date." });
+    }
 
     const tasks = await Task.find(filter)
       .populate("user", "name email department")
@@ -109,6 +127,7 @@ r.get(
 
 r.post(
   "/import",
+  sensitiveLimiter,
   allow("admin"),
   asyncHandler(async (req, res) => {
     const rows = req.body?.records;
@@ -138,19 +157,29 @@ r.post(
 
     rows.forEach((row, i) => {
       const line = i + 2; // +1 for header row, +1 for 1-based counting
-      const date = String(row.date || "").trim();
-      const title = String(row.title || row.task || row.taskDetail || "").trim();
-      const mins = Number(row.plannedMinutes ?? row.durationInMin ?? row.duration);
-      const email = String(row.employeeEmail || row.email || "").trim().toLowerCase();
-      const name = String(row.employeeName || row.employee || row.staff || row.name || "").trim().toLowerCase();
-      const owner = (email && byEmail.get(email)) || (!email && name && byName.get(name)) || (name && byName.get(name));
+      if (!isPlainObject(row)) {
+        issues.push({ row: line, message: "Row must be a task record." });
+        return;
+      }
+      const field = (key) => (typeof row[key] === "string" || typeof row[key] === "number" ? String(row[key]).trim() : "");
+      const date = field("date");
+      const titleText = [row.title, row.task, row.taskDetail].map((v) => (typeof v === "string" ? v.trim() : "")).find(Boolean) || "";
+      const rawMins = row.plannedMinutes ?? row.durationInMin ?? row.duration;
+      const mins = typeof rawMins === "number" ? rawMins : Number(String(rawMins ?? "").trim());
+      const email = (field("employeeEmail") || field("email")).toLowerCase();
+      const name = (field("employeeName") || field("employee") || field("staff") || field("name")).toLowerCase();
+      const owner = (email && byEmail.get(email)) || (name && byName.get(name));
 
       if (!isValidDate(date)) {
         issues.push({ row: line, message: "Date must use YYYY-MM-DD." });
         return;
       }
-      if (!title) {
+      if (!titleText) {
         issues.push({ row: line, message: "Task description is missing." });
+        return;
+      }
+      if (titleText.length > LIMITS.title) {
+        issues.push({ row: line, message: `Task description must be ${LIMITS.title} characters or less.` });
         return;
       }
       if (!Number.isInteger(mins) || mins < 1 || mins > 1440) {
@@ -158,8 +187,7 @@ r.post(
         return;
       }
       if (!owner) {
-        const who = row.employeeEmail || row.employeeName || row.employee || "blank";
-        issues.push({ row: line, message: `Employee not found: ${who}. Create or correct the employee account first.` });
+        issues.push({ row: line, message: "Employee not found. Create or correct the employee account first." });
         return;
       }
       if (!owner.active) {
@@ -173,20 +201,45 @@ r.post(
         issues.push({ row: line, message: "Times must use HH:MM or h:mm AM/PM format." });
         return;
       }
+      if (!isValidTimeRange(startTime, endTime)) {
+        issues.push({ row: line, message: "End time must be after start time." });
+        return;
+      }
+      const rawCategory = field("category") || "Assignment";
+      if (!TASK_CATEGORIES.includes(rawCategory)) {
+        issues.push({ row: line, message: "Task category is not valid." });
+        return;
+      }
+      const withPeople = (field("withPeople") || field("people"));
+      if (withPeople.length > LIMITS.withPeople) {
+        issues.push({ row: line, message: `Other people / team must be ${LIMITS.withPeople} characters or less.` });
+        return;
+      }
+      const projectNumber = field("projectNumber");
+      const projectTitle = field("projectTitle");
+      if (projectNumber.length > LIMITS.projectNumber || projectTitle.length > LIMITS.projectTitle) {
+        issues.push({ row: line, message: "Project number or title is too long." });
+        return;
+      }
+      const rawStatus = field("status");
+      if (rawStatus && !TASK_STATUSES.includes(rawStatus)) {
+        issues.push({ row: line, message: "Task status is not valid." });
+        return;
+      }
 
-      const projectKey = String(row.projectNumber || row.projectTitle || row.project || "").trim().toLowerCase();
+      const projectKey = (projectNumber || projectTitle || field("project")).toLowerCase();
       const project = projectKey ? projectByKey.get(projectKey) || null : null;
 
       valid.push({
         user: owner._id,
         date,
-        title: title.slice(0, 240),
+        title: titleText,
         plannedMinutes: mins,
-        category: String(row.category || "Assignment").trim() || "Assignment",
+        category: rawCategory,
         startTime,
         endTime,
-        withPeople: String(row.withPeople || row.people || "").trim(),
-        status: TASK_STATUSES.includes(row.status) ? row.status : "Planned",
+        withPeople,
+        status: rawStatus || "Planned",
         project: project ? project._id : null
       });
     });
@@ -275,8 +328,10 @@ r.delete(
   "/import/batches/:batchId",
   allow("admin"),
   asyncHandler(async (req, res) => {
-    const batchId = String(req.params.batchId || "").trim();
-    if (!batchId) return res.status(400).json({ message: "Import batch id is required." });
+    const batchId = req.params.batchId;
+    if (typeof batchId !== "string" || !/^[0-9a-f-]{36}$/i.test(batchId)) {
+      return res.status(400).json({ message: "Invalid import batch." });
+    }
 
     const result = await Task.deleteMany({ importBatch: batchId });
     logActivity("Import batch undone", {

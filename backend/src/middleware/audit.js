@@ -18,16 +18,14 @@ export function logActivity(activity, details = {}) {
 
 /** Logs every API request once the response finishes. */
 export function auditRequest(req, res, next) {
-  const userId = req.user?.id || null;
-  const ip = req.ip || req.socket?.remoteAddress || null;
-  const ua = req.get("User-Agent") || null;
-  if (QUIET_PATHS.has(req.originalUrl?.split("?")[0])) return next();
+  const path = req.originalUrl?.split("?")[0];
+  if (QUIET_PATHS.has(path)) return next();
 
   res.on("finish", () => {
-    logActivity(`${req.method} ${req.originalUrl}`, {
-      userId,
-      ip,
-      userAgent: ua,
+    logActivity(`${req.method} ${path}`, {
+      userId: req.user?._id ? String(req.user._id) : null,
+      ip: req.ip || req.socket?.remoteAddress || null,
+      userAgent: req.get("User-Agent") || null,
       status: res.statusCode
     });
   });

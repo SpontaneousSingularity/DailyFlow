@@ -1,7 +1,8 @@
 import { Router } from "express";
-import mongoose from "mongoose";
 import Task from "../models/Task.js";
 import User from "../models/User.js";
+import Project from "../models/Project.js";
+import Department from "../models/Department.js";
 import SheetLock from "../models/SheetLock.js";
 import WorkRequest from "../models/WorkRequest.js";
 import Notification from "../models/Notification.js";
@@ -9,12 +10,19 @@ import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
 import { localDate, effectiveLocked } from "../utils/date.js";
-import { TASK_STATUSES, isValidDate, validMinutes, normalizeTime } from "../utils/validate.js";
+import {
+  TASK_CATEGORIES,
+  TASK_STATUSES,
+  LIMITS,
+  isValidDate,
+  isValidObjectId,
+  isValidTimeRange,
+  validMinutes,
+  normalizeTime
+} from "../utils/validate.js";
 
 const r = Router();
 r.use(auth);
-
-const TEXT_FIELDS = ["title", "category", "withPeople"];
 
 function lockState(lock) {
   return lock
@@ -26,10 +34,19 @@ async function findLock(date) {
   return SheetLock.findOne({ date });
 }
 
+function parseCategory(value, fallback = "Assignment") {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value !== "string") return null;
+  const category = value.trim();
+  return TASK_CATEGORIES.includes(category) ? category : null;
+}
+
 async function resolveWithUser(withUserId, ownerId) {
-  const id = String(withUserId || "").trim();
+  if (withUserId === undefined || withUserId === null || withUserId === "") return { user: null };
+  if (typeof withUserId !== "string") return { error: "Select another active person to work with." };
+  const id = withUserId.trim();
   if (!id) return { user: null };
-  if (!mongoose.isValidObjectId(id) || String(ownerId) === id) {
+  if (!isValidObjectId(id) || String(ownerId) === id) {
     return { error: "Select another active person to work with." };
   }
   const user = await User.findOne({ _id: id, active: true }).select("_id name");
@@ -37,22 +54,41 @@ async function resolveWithUser(withUserId, ownerId) {
   return { user };
 }
 
+async function resolveProject(value) {
+  if (value === undefined || value === null || value === "") return { project: null };
+  if (typeof value !== "string" || !isValidObjectId(value)) {
+    return { error: "Selected project was not found." };
+  }
+  const project = await Project.findById(value.trim()).select("_id");
+  if (!project) return { error: "Selected project was not found." };
+  return { project: project._id };
+}
+
 r.get(
   "/suggestions",
   asyncHandler(async (req, res) => {
-    const category = String(req.query.category || "").trim();
+    if (req.query.category !== undefined && typeof req.query.category !== "string") {
+      return res.status(400).json({ message: "Invalid task category." });
+    }
+    const rawCategory = String(req.query.category || "").trim();
+    if (rawCategory && !TASK_CATEGORIES.includes(rawCategory)) {
+      return res.status(400).json({ message: "Invalid task category." });
+    }
     let ownerId = req.user._id;
 
     if (["admin", "ceo"].includes(req.user.role) && req.query.userId) {
+      if (typeof req.query.userId !== "string" || !isValidObjectId(req.query.userId)) {
+        return res.status(404).json({ message: "Selected employee not found." });
+      }
       const employee = await User.findById(req.query.userId).select("_id");
       if (!employee) return res.status(404).json({ message: "Selected employee not found." });
       ownerId = employee._id;
     }
 
     const match = { user: ownerId };
-    if (category) {
+    if (rawCategory) {
       // Treat legacy rows without a category as Assignment, matching the model default.
-      match.category = category === "Assignment" ? { $in: ["Assignment", "", null] } : category;
+      match.category = rawCategory === "Assignment" ? { $in: ["Assignment", "", null] } : rawCategory;
     }
 
     const rows = await Task.aggregate([
@@ -79,13 +115,16 @@ r.get(
 r.get(
   "/",
   asyncHandler(async (req, res) => {
-    const date = req.query.date || localDate();
+    const date = req.query.date ?? localDate();
     if (!isValidDate(date)) return res.status(400).json({ message: "Date must use YYYY-MM-DD." });
 
     const filter = { date };
     if (!["admin", "ceo"].includes(req.user.role)) {
       filter.user = req.user._id;
     } else if (req.query.userId) {
+      if (typeof req.query.userId !== "string" || !isValidObjectId(req.query.userId)) {
+        return res.status(400).json({ message: "Select a valid employee." });
+      }
       filter.user = req.query.userId;
     }
 
@@ -108,7 +147,7 @@ r.get(
 r.post(
   "/",
   asyncHandler(async (req, res) => {
-    const date = req.body.date || localDate();
+    const date = req.body.date ?? localDate();
     if (!isValidDate(date)) return res.status(400).json({ message: "Date must use YYYY-MM-DD." });
 
     const lock = await findLock(date);
@@ -116,12 +155,21 @@ r.post(
       return res.status(423).json({ message: "This planning sheet is locked. Unlock it before adding tasks." });
     }
 
-    const { title, category, startTime, endTime, withPeople, project, status } = req.body;
+    const { title: rawTitle, startTime, endTime, status } = req.body;
     const minutes = validMinutes(req.body.plannedMinutes);
-    if (!title?.trim() || minutes === null) {
-      return res.status(400).json({ message: "Task title and planned minutes (whole number 1–1440) are required." });
+    if (typeof rawTitle !== "string" || !rawTitle.trim()) {
+      return res.status(400).json({ message: "Task detail is required." });
     }
-    if (status !== undefined && !TASK_STATUSES.includes(status)) {
+    const title = rawTitle.trim();
+    if (title.length > LIMITS.title) {
+      return res.status(400).json({ message: `Task detail must be ${LIMITS.title} characters or less.` });
+    }
+    if (minutes === null) {
+      return res.status(400).json({ message: "Planned minutes must be a whole number from 1 to 1440." });
+    }
+    const category = parseCategory(req.body.category);
+    if (!category) return res.status(400).json({ message: "Invalid task category." });
+    if (status !== undefined && (typeof status !== "string" || !TASK_STATUSES.includes(status))) {
       return res.status(400).json({ message: "Invalid task status." });
     }
     const start = normalizeTime(startTime);
@@ -131,35 +179,80 @@ r.post(
         .status(400)
         .json({ message: "Times must use HH:MM (24-hour) or h:mm AM/PM format." });
     }
+    if (!isValidTimeRange(start, end)) {
+      return res.status(400).json({ message: "End time must be after start time." });
+    }
+    if (
+      req.body.withPeople !== undefined &&
+      req.body.withPeople !== null &&
+      typeof req.body.withPeople !== "string"
+    ) {
+      return res.status(400).json({ message: "Other people / team must be text." });
+    }
+    const withPeople = String(req.body.withPeople ?? "").trim();
+    if (withPeople.length > LIMITS.withPeople) {
+      return res.status(400).json({ message: `Other people / team must be ${LIMITS.withPeople} characters or less.` });
+    }
+
+    const projectLookup = await resolveProject(req.body.project);
+    if (projectLookup.error) return res.status(400).json({ message: projectLookup.error });
+    const projectId = projectLookup.project;
 
     // Admin department-wide tasks create an individual task entry for every active member.
     if (req.body.departmentId !== undefined) {
-      if (req.user.role !== "admin") return res.status(403).json({ message: "Only admins can assign tasks to a whole department." });
-      const departmentName = String(req.body.departmentName || "").trim();
-      if (!departmentName) return res.status(400).json({ message: "Department name is required." });
+      if (req.user.role !== "admin") {
+        return res.status(403).json({ message: "Only admins can assign tasks to a whole department." });
+      }
+      if (typeof req.body.departmentId !== "string" || !isValidObjectId(req.body.departmentId)) {
+        return res.status(400).json({ message: "Select an active department." });
+      }
+      const department = await Department.findOne({ _id: req.body.departmentId.trim(), active: true });
+      if (!department) return res.status(400).json({ message: "Select an active department." });
+      const departmentName = department.name;
       const members = await User.find({ department: departmentName, active: true }).select("_id");
       if (!members.length) return res.status(400).json({ message: "There are no active employees in this department." });
       const docs = members.map((member) => ({
-        user: member._id, date, title: title.trim(), category: category || "Assignment",
-        plannedMinutes: minutes, startTime: start, endTime: end, withPeople: withPeople || "",
-        withUsers: [], project: project || null, ...(status !== undefined ? { status } : {})
+        user: member._id,
+        date,
+        title,
+        category,
+        plannedMinutes: minutes,
+        startTime: start,
+        endTime: end,
+        withPeople,
+        withUsers: [],
+        project: projectId,
+        ...(status !== undefined ? { status } : {})
       }));
       const created = await Task.insertMany(docs);
-      await Notification.insertMany(members.map((member) => ({
-        user: member._id,
-        title: "New department task",
-        message: `A task "${title.trim()}" has been assigned to your department (${departmentName}) for ${date}.`,
-        type: "department-task"
-      })));
+      await Notification.insertMany(
+        members.map((member) => ({
+          user: member._id,
+          title: "New department task",
+          message: `A task "${title}" has been assigned to your department (${departmentName}) for ${date}.`,
+          type: "department-task"
+        }))
+      );
       logActivity("Department-wide task assigned", {
-        userId: String(req.user._id), department: departmentName, taskCount: created.length, date
+        userId: String(req.user._id),
+        department: departmentName,
+        taskCount: created.length,
+        date
       });
-      return res.status(201).json({ tasks: created, departmentWide: true, assignedCount: created.length, department: departmentName });
+      return res.status(201).json({
+        tasks: created,
+        departmentWide: true,
+        assignedCount: created.length,
+        department: departmentName
+      });
     }
 
     let owner = req.user._id;
     if (req.user.role === "admin" && req.body.userId) {
-      const u = await User.findById(req.body.userId);
+      if (typeof req.body.userId !== "string" || !isValidObjectId(req.body.userId)) {
+        return res.status(400).json({ message: "Select a valid employee." });
+      }
+      const u = await User.findById(req.body.userId.trim());
       if (!u) return res.status(404).json({ message: "Selected employee not found." });
       owner = u._id;
     }
@@ -171,14 +264,14 @@ r.post(
     const task = await Task.create({
       user: owner,
       date,
-      title: title.trim(),
-      category: category || "Assignment",
+      title,
+      category,
       plannedMinutes: minutes,
       startTime: start,
       endTime: end,
-      withPeople: withPeople || "",
+      withPeople,
       withUsers: withUser ? [withUser._id] : [],
-      project: project || null,
+      project: projectId,
       ...(status !== undefined ? { status } : {})
     });
 
@@ -214,6 +307,7 @@ r.post(
 r.patch(
   "/:id",
   asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) return res.sendStatus(404);
     const t = await Task.findById(req.params.id);
     if (!t) return res.sendStatus(404);
     if (String(t.user) !== String(req.user._id) && req.user.role !== "admin") {
@@ -233,7 +327,7 @@ r.patch(
       if (payload.status === undefined) {
         return res.status(400).json({ message: "Select a task status." });
       }
-      if (!TASK_STATUSES.includes(payload.status)) {
+      if (typeof payload.status !== "string" || !TASK_STATUSES.includes(payload.status)) {
         return res.status(400).json({ message: "Invalid task status." });
       }
       t.status = payload.status;
@@ -249,6 +343,117 @@ r.patch(
     const targetDate = req.body.date !== undefined ? req.body.date : t.date;
     if (!isValidDate(targetDate)) return res.status(400).json({ message: "Date must use YYYY-MM-DD." });
 
+    let nextTitle;
+    if (req.body.title !== undefined) {
+      if (typeof req.body.title !== "string" || !req.body.title.trim()) {
+        return res.status(400).json({ message: "Task detail is required." });
+      }
+      nextTitle = req.body.title.trim();
+      if (nextTitle.length > LIMITS.title) {
+        return res.status(400).json({ message: `Task detail must be ${LIMITS.title} characters or less.` });
+      }
+    }
+
+    let nextCategory;
+    if (req.body.category !== undefined) {
+      nextCategory = parseCategory(req.body.category, null);
+      if (!nextCategory) return res.status(400).json({ message: "Invalid task category." });
+    }
+
+    let nextWithPeople;
+    if (req.body.withPeople !== undefined) {
+      if (req.body.withPeople !== null && typeof req.body.withPeople !== "string") {
+        return res.status(400).json({ message: "Other people / team must be text." });
+      }
+      nextWithPeople = String(req.body.withPeople ?? "").trim();
+      if (nextWithPeople.length > LIMITS.withPeople) {
+        return res
+          .status(400)
+          .json({ message: `Other people / team must be ${LIMITS.withPeople} characters or less.` });
+      }
+    }
+
+    let nextStart;
+    let nextEnd;
+    if (req.body.startTime !== undefined) {
+      nextStart = normalizeTime(req.body.startTime);
+      if (nextStart === null) {
+        return res.status(400).json({ message: "Times must use HH:MM (24-hour) or h:mm AM/PM format." });
+      }
+    }
+    if (req.body.endTime !== undefined) {
+      nextEnd = normalizeTime(req.body.endTime);
+      if (nextEnd === null) {
+        return res.status(400).json({ message: "Times must use HH:MM (24-hour) or h:mm AM/PM format." });
+      }
+    }
+    if (nextStart !== undefined || nextEnd !== undefined) {
+      const startForCheck = nextStart !== undefined ? nextStart : normalizeTime(t.startTime) || "";
+      const endForCheck = nextEnd !== undefined ? nextEnd : normalizeTime(t.endTime) || "";
+      if (startForCheck && endForCheck && !isValidTimeRange(startForCheck, endForCheck)) {
+        return res.status(400).json({ message: "End time must be after start time." });
+      }
+    }
+
+    let nextMinutes;
+    if (req.body.plannedMinutes !== undefined) {
+      nextMinutes = validMinutes(req.body.plannedMinutes);
+      if (nextMinutes === null) {
+        return res.status(400).json({ message: "Planned minutes must be a whole number from 1 to 1440." });
+      }
+    }
+
+    if (req.body.status !== undefined) {
+      if (typeof req.body.status !== "string" || !TASK_STATUSES.includes(req.body.status)) {
+        return res.status(400).json({ message: "Invalid task status." });
+      }
+    }
+
+    let nextProject;
+    if (req.body.project !== undefined) {
+      const projectLookup = await resolveProject(req.body.project);
+      if (projectLookup.error) return res.status(400).json({ message: projectLookup.error });
+      nextProject = projectLookup.project;
+    }
+
+    let nextOwner = null;
+    if (req.user.role === "admin" && (req.body.userId !== undefined || req.body.user !== undefined)) {
+      const ownerId = req.body.userId || req.body.user;
+      if (typeof ownerId !== "string" || !isValidObjectId(ownerId)) {
+        return res.status(400).json({ message: "Select a valid employee." });
+      }
+      const u = await User.findById(ownerId.trim());
+      if (!u) return res.status(404).json({ message: "Selected employee not found." });
+      nextOwner = u._id;
+    }
+
+    const finalOwnerId = String(nextOwner || t.user);
+    const currentTargetId = t.withUsers?.[0] ? String(t.withUsers[0]) : "";
+    let nextWithTargetId = currentTargetId;
+    let nextWithTarget = null;
+    let withTargetChanged = false;
+    let requestToCreate = null;
+
+    if (req.body.withUserId !== undefined) {
+      if (typeof req.body.withUserId !== "string") {
+        return res.status(400).json({ message: "Select another active person to work with." });
+      }
+      const newTargetId = req.body.withUserId.trim();
+      if (newTargetId && newTargetId === finalOwnerId) {
+        return res.status(400).json({ message: "Select another person to work with." });
+      }
+      if (newTargetId !== currentTargetId) {
+        if (newTargetId) {
+          const lookup = await resolveWithUser(newTargetId, finalOwnerId);
+          if (lookup.error) return res.status(400).json({ message: lookup.error });
+          nextWithTarget = lookup.user;
+        }
+        withTargetChanged = true;
+        nextWithTargetId = newTargetId;
+      }
+    }
+
+    // All input is valid; apply changes now.
     if (targetDate !== t.date) {
       const targetLock = await findLock(targetDate);
       if (effectiveLocked(targetDate, targetLock)) {
@@ -256,82 +461,34 @@ r.patch(
       }
       t.date = targetDate;
     }
+    if (nextTitle !== undefined) t.title = nextTitle;
+    if (nextCategory !== undefined) t.category = nextCategory;
+    if (nextWithPeople !== undefined) t.withPeople = nextWithPeople;
+    if (nextStart !== undefined) t.startTime = nextStart;
+    if (nextEnd !== undefined) t.endTime = nextEnd;
+    if (nextMinutes !== undefined) t.plannedMinutes = nextMinutes;
+    if (req.body.status !== undefined) t.status = req.body.status;
+    if (nextProject !== undefined) t.project = nextProject;
+    if (nextOwner) t.user = nextOwner;
 
-    for (const key of TEXT_FIELDS) {
-      if (req.body[key] !== undefined) t[key] = String(req.body[key]).trim();
-    }
+    if (withTargetChanged) {
+      await WorkRequest.updateMany(
+        {
+          task: t._id,
+          status: "Pending",
+          ...(nextWithTarget ? { to: { $ne: nextWithTarget._id } } : {})
+        },
+        { $set: { status: "Cancelled", respondedAt: new Date() } }
+      );
+      t.withUsers = nextWithTarget ? [nextWithTarget._id] : [];
 
-    for (const key of ["startTime", "endTime"]) {
-      if (req.body[key] !== undefined) {
-        const normalized = normalizeTime(req.body[key]);
-        if (normalized === null) {
-          return res.status(400).json({ message: "Times must use HH:MM (24-hour) or h:mm AM/PM format." });
-        }
-        t[key] = normalized;
-      }
-    }
-
-    if (req.body.plannedMinutes !== undefined) {
-      const minutes = validMinutes(req.body.plannedMinutes);
-      if (minutes === null) {
-        return res.status(400).json({ message: "Planned minutes must be a whole number from 1 to 1440." });
-      }
-      t.plannedMinutes = minutes;
-    }
-
-    if (req.body.status !== undefined) {
-      if (!TASK_STATUSES.includes(req.body.status)) {
-        return res.status(400).json({ message: "Invalid task status." });
-      }
-      t.status = req.body.status;
-    }
-
-    if (req.body.project !== undefined) {
-      t.project = req.body.project || null;
-    }
-
-    if (req.user.role === "admin" && (req.body.userId !== undefined || req.body.user !== undefined)) {
-      const ownerId = req.body.userId || req.body.user;
-      const u = await User.findById(ownerId);
-      if (!u) return res.status(404).json({ message: "Selected employee not found." });
-      t.user = u._id;
-    }
-
-    const finalOwnerId = String(t.user);
-    const currentTargetId = t.withUsers?.[0] ? String(t.withUsers[0]) : "";
-    let requestToCreate = null;
-
-    if (req.body.withUserId !== undefined) {
-      const newTargetId = String(req.body.withUserId || "").trim();
-      if (newTargetId && newTargetId === finalOwnerId) {
-        return res.status(400).json({ message: "Select another person to work with." });
-      }
-      if (newTargetId !== currentTargetId) {
-        let newTarget = null;
-        if (newTargetId) {
-          const lookup = await resolveWithUser(newTargetId, finalOwnerId);
-          if (lookup.error) return res.status(400).json({ message: lookup.error });
-          newTarget = lookup.user;
-        }
-
-        await WorkRequest.updateMany(
-          {
-            task: t._id,
-            status: "Pending",
-            ...(newTarget ? { to: { $ne: newTarget._id } } : {})
-          },
-          { $set: { status: "Cancelled", respondedAt: new Date() } }
-        );
-        t.withUsers = newTarget ? [newTarget._id] : [];
-
-        if (newTarget) {
-          const existing = await WorkRequest.exists({
-            task: t._id,
-            to: newTarget._id,
-            status: "Pending"
-          });
-          if (!existing) requestToCreate = newTarget;
-        }
+      if (nextWithTarget) {
+        const existing = await WorkRequest.exists({
+          task: t._id,
+          to: nextWithTarget._id,
+          status: "Pending"
+        });
+        if (!existing) requestToCreate = nextWithTarget;
       }
     }
 
@@ -358,17 +515,23 @@ r.patch(
       if (start === null || end === null) {
         return res.status(400).json({ message: "Times must use HH:MM (24-hour) or h:mm AM/PM format." });
       }
+      if (!isValidTimeRange(start, end)) {
+        return res.status(400).json({ message: "End time must be after start time." });
+      }
       t.startTime = start;
       t.endTime = end;
     }
     if (!t.title?.trim()) return res.status(400).json({ message: "Task title is required." });
+    if (t.title.trim().length > LIMITS.title) {
+      return res.status(400).json({ message: `Task detail must be ${LIMITS.title} characters or less.` });
+    }
     t.title = t.title.trim();
 
     await t.save();
 
     let requestedWith = null;
     if (requestToCreate) {
-      const target = await User.findOne({ _id: requestToCreate, active: true }).select("_id name");
+      const target = await User.findOne({ _id: requestToCreate._id, active: true }).select("_id name");
       if (target) {
         const existing = await WorkRequest.exists({
           task: t._id,
@@ -405,6 +568,7 @@ r.patch(
 r.delete(
   "/:id",
   asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) return res.sendStatus(404);
     const t = await Task.findById(req.params.id);
     if (!t) return res.sendStatus(404);
     if (String(t.user) !== String(req.user._id) && req.user.role !== "admin") {

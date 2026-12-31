@@ -6,6 +6,14 @@ import { auth } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
 import { effectiveLocked } from "../utils/date.js";
+import {
+  TASK_CATEGORIES,
+  LIMITS,
+  isValidObjectId,
+  isValidTimeRange,
+  normalizeTime,
+  validMinutes
+} from "../utils/validate.js";
 
 const r = Router();
 r.use(auth);
@@ -43,7 +51,8 @@ r.get(
 r.post(
   "/:id/accept",
   asyncHandler(async (req, res) => {
-    const request = await WorkRequest.findById(req.params.id);
+    if (!isValidObjectId(req.params.id)) return res.status(404).json({ message: "Request not found." });
+    const request = await WorkRequest.findById(req.params.id.trim());
     if (!request) return res.status(404).json({ message: "Request not found." });
     if (String(request.to) !== String(req.user._id)) {
       return res.status(403).json({ message: "Only the selected person can respond to this request." });
@@ -58,6 +67,25 @@ r.post(
       request.respondedAt = new Date();
       await request.save();
       return res.status(404).json({ message: "The original task no longer exists." });
+    }
+
+    // Re-validate source data before copying it into the recipient's sheet.
+    const title = typeof source.title === "string" ? source.title.trim() : "";
+    const minutes = validMinutes(source.plannedMinutes);
+    const category = TASK_CATEGORIES.includes(source.category) ? source.category : "Assignment";
+    const startTime = normalizeTime(source.startTime);
+    const endTime = normalizeTime(source.endTime);
+    if (
+      !title ||
+      title.length > LIMITS.title ||
+      minutes === null ||
+      startTime === null ||
+      endTime === null ||
+      !isValidTimeRange(startTime, endTime)
+    ) {
+      return res.status(409).json({
+        message: "This task has invalid details. Ask the sender to update it and send a new request."
+      });
     }
 
     const lock = await SheetLock.findOne({ date: source.date });
@@ -79,12 +107,12 @@ r.post(
       added = await Task.create({
         user: req.user._id,
         date: source.date,
-        title: source.title,
-        category: source.category || "Assignment",
-        plannedMinutes: source.plannedMinutes,
-        startTime: source.startTime || "",
-        endTime: source.endTime || "",
-        withPeople: source.withPeople || "",
+        title,
+        category,
+        plannedMinutes: minutes,
+        startTime,
+        endTime,
+        withPeople: String(source.withPeople || "").trim().slice(0, LIMITS.withPeople),
         withUsers: [source.user],
         project: source.project || null,
         status: "Planned"
@@ -118,7 +146,8 @@ r.post(
 r.post(
   "/:id/decline",
   asyncHandler(async (req, res) => {
-    const request = await WorkRequest.findById(req.params.id);
+    if (!isValidObjectId(req.params.id)) return res.status(404).json({ message: "Request not found." });
+    const request = await WorkRequest.findById(req.params.id.trim());
     if (!request) return res.status(404).json({ message: "Request not found." });
     if (String(request.to) !== String(req.user._id)) {
       return res.status(403).json({ message: "Only the selected person can respond to this request." });

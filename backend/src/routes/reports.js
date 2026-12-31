@@ -6,6 +6,7 @@ import Project from "../models/Project.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
+import { sensitiveLimiter } from "../middleware/rateLimit.js";
 import { localDate } from "../utils/date.js";
 import { addDays, buildCeoAnalytics, generateCeoInsights, resolveReportRange } from "../utils/ceoInsights.js";
 
@@ -128,6 +129,7 @@ function addFooters(doc) {
 
 r.get(
   "/ceo.pdf",
+  sensitiveLimiter,
   asyncHandler(async (req, res) => {
     const range = resolveReportRange({ query: req.query, today: localDate() });
     if (range.error) return res.status(400).json({ message: range.error });

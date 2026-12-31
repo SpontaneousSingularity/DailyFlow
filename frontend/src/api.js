@@ -22,7 +22,7 @@ export async function api(path, options = {}) {
   try {
     res = await fetch(`${BASE}${path}`, { ...options, headers });
   } catch {
-    const err = new Error("Cannot reach the DailyFlow API. Make sure the backend server is running.");
+    const err = new Error("Cannot reach the server. Check your connection and try again.");
     err.status = 0;
     throw err;
   }
@@ -31,9 +31,11 @@ export async function api(path, options = {}) {
 
   const type = res.headers.get("content-type") || "";
   if (!res.ok) {
-    let message = "Request failed";
+    let message = res.status >= 500 ? "Something went wrong on the server. Please try again." : "Request failed. Please check the form and try again.";
     try {
-      message = (await res.json()).message || message;
+      const data = await res.json();
+      const raw = typeof data?.message === "string" ? data.message.trim() : "";
+      if (res.status < 500 && raw && raw.length <= 240 && !/[\r\n<>]/.test(raw)) message = raw;
     } catch {
       /* response was not JSON */
     }

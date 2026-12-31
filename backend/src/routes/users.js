@@ -6,7 +6,13 @@ import WorkRequest from "../models/WorkRequest.js";
 import { auth, allow } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error.js";
 import { logActivity } from "../middleware/audit.js";
-import { ROLES, isValidEmail } from "../utils/validate.js";
+import {
+  ROLES,
+  LIMITS,
+  isValidEmail,
+  isValidObjectId,
+  isValidPassword
+} from "../utils/validate.js";
 
 const r = Router();
 r.use(auth);
@@ -32,6 +38,19 @@ function publicUser(u) {
   };
 }
 
+async function validateDepartment(department) {
+  const name = typeof department === "string" ? department.trim() : null;
+  if (name === null) return { error: "Department must be text." };
+  if (name.length > LIMITS.department) {
+    return { error: `Department must be ${LIMITS.department} characters or less.` };
+  }
+  if (name) {
+    const validDepartment = await Department.findOne({ name, active: true });
+    if (!validDepartment) return { error: "Select an active department from the department list." };
+  }
+  return { value: name };
+}
+
 r.get(
   "/",
   asyncHandler(async (req, res) => {
@@ -43,24 +62,34 @@ r.get(
 r.post(
   "/",
   asyncHandler(async (req, res) => {
-    const { name, email, password, role = "employee", department = "" } = req.body || {};
-    if (!name?.trim() || !email?.trim() || !password || password.length < 8) {
-      return res.status(400).json({ message: "Name, email and a password of at least 8 characters are required." });
+    const { name, email, password, role = "employee", department = "" } = req.body;
+    if (typeof name !== "string" || !name.trim()) {
+      return res.status(400).json({ message: "Name is required." });
     }
-    if (!isValidEmail(email)) return res.status(400).json({ message: "Enter a valid email address." });
-    if (!ROLES.includes(role)) return res.status(400).json({ message: "Invalid role." });
+    if (name.trim().length > LIMITS.name) {
+      return res.status(400).json({ message: `Name must be ${LIMITS.name} characters or less.` });
+    }
+    if (typeof email !== "string" || !isValidEmail(email)) {
+      return res.status(400).json({ message: "Enter a valid email address." });
+    }
+    if (!isValidPassword(password)) {
+      return res
+        .status(400)
+        .json({ message: `Password must be ${LIMITS.passwordMin} to ${LIMITS.passwordMax} characters.` });
+    }
+    if (typeof role !== "string" || !ROLES.includes(role)) {
+      return res.status(400).json({ message: "Invalid role." });
+    }
+    const departmentCheck = await validateDepartment(department);
+    if (departmentCheck.error) return res.status(400).json({ message: departmentCheck.error });
 
-    if (department) {
-      const validDepartment = await Department.findOne({ name: String(department).trim(), active: true });
-      if (!validDepartment) return res.status(400).json({ message: "Select an active department from the department list." });
-    }
     try {
       const u = await User.create({
         name: name.trim(),
         email: email.toLowerCase().trim(),
         passwordHash: await bcrypt.hash(password, 12),
         role,
-        department: String(department || "").trim()
+        department: departmentCheck.value
       });
       logActivity("User created", { userId: String(req.user._id), targetUserId: String(u._id), role });
       res.status(201).json({ user: publicUser(u) });
@@ -74,34 +103,50 @@ r.post(
 r.patch(
   "/:id",
   asyncHandler(async (req, res) => {
-    const { name, email, password, role, department, active } = req.body || {};
-    const u = await User.findById(req.params.id);
+    if (!isValidObjectId(req.params.id)) return res.sendStatus(404);
+    const { name, email, password, role, department, active } = req.body;
+    const u = await User.findById(req.params.id.trim());
     if (!u) return res.sendStatus(404);
     const wasAdmin = u.role === "admin";
 
     if (name !== undefined) {
-      if (!String(name).trim()) return res.status(400).json({ message: "Name is required." });
-      u.name = String(name).trim();
+      if (typeof name !== "string" || !name.trim()) {
+        return res.status(400).json({ message: "Name is required." });
+      }
+      if (name.trim().length > LIMITS.name) {
+        return res.status(400).json({ message: `Name must be ${LIMITS.name} characters or less.` });
+      }
+      u.name = name.trim();
     }
     if (email !== undefined) {
-      if (!isValidEmail(email)) return res.status(400).json({ message: "Enter a valid email address." });
-      u.email = String(email).toLowerCase().trim();
+      if (typeof email !== "string" || !isValidEmail(email)) {
+        return res.status(400).json({ message: "Enter a valid email address." });
+      }
+      u.email = email.toLowerCase().trim();
     }
     if (role !== undefined) {
-      if (!ROLES.includes(role)) return res.status(400).json({ message: "Invalid role." });
+      if (typeof role !== "string" || !ROLES.includes(role)) {
+        return res.status(400).json({ message: "Invalid role." });
+      }
       u.role = role;
     }
     if (department !== undefined) {
-      const nextDepartment = String(department).trim();
-      if (nextDepartment) {
-        const validDepartment = await Department.findOne({ name: nextDepartment, active: true });
-        if (!validDepartment) return res.status(400).json({ message: "Select an active department from the department list." });
-      }
-      u.department = nextDepartment;
+      const departmentCheck = await validateDepartment(department);
+      if (departmentCheck.error) return res.status(400).json({ message: departmentCheck.error });
+      u.department = departmentCheck.value;
     }
-    if (active !== undefined) u.active = !!active;
-    if (password) {
-      if (password.length < 8) return res.status(400).json({ message: "Password must be at least 8 characters." });
+    if (active !== undefined) {
+      if (typeof active !== "boolean") {
+        return res.status(400).json({ message: "Active must be true or false." });
+      }
+      u.active = active;
+    }
+    if (password !== undefined && password !== "") {
+      if (!isValidPassword(password)) {
+        return res
+          .status(400)
+          .json({ message: `Password must be ${LIMITS.passwordMin} to ${LIMITS.passwordMax} characters.` });
+      }
       u.passwordHash = await bcrypt.hash(password, 12);
     }
 

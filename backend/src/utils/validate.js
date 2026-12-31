@@ -11,6 +11,30 @@ export const TASK_CATEGORIES = [
 
 export const ROLES = ["employee", "manager", "admin", "ceo"];
 
+export const LIMITS = {
+  title: 240,
+  withPeople: 240,
+  category: 60,
+  name: 120,
+  email: 254,
+  department: 80,
+  projectNumber: 60,
+  projectTitle: 160,
+  passwordMin: 8,
+  passwordMax: 128,
+  directoryPath: 1024,
+  search: 100
+};
+
+export function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/** True for a 24-character MongoDB ObjectId string. */
+export function isValidObjectId(value) {
+  return typeof value === "string" && /^[a-f\d]{24}$/i.test(value.trim());
+}
+
 /** Returns true when value is a real calendar date in YYYY-MM-DD format. */
 export function isValidDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -21,13 +45,44 @@ export function isValidDate(value) {
 
 /** Returns a whole number of minutes between 1 and 1440, or null when invalid. */
 export function validMinutes(value) {
-  if (value === "" || value === null || value === undefined) return null;
-  const n = Number(value);
+  if (typeof value === "number") {
+    return Number.isInteger(value) && value >= 1 && value <= 1440 ? value : null;
+  }
+  if (typeof value !== "string") return null;
+  const s = value.trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
   return Number.isInteger(n) && n >= 1 && n <= 1440 ? n : null;
 }
 
 export function isValidEmail(value) {
-  return typeof value === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+  return (
+    typeof value === "string" &&
+    value.trim().length <= LIMITS.email &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
+  );
+}
+
+export function isValidPassword(value) {
+  return (
+    typeof value === "string" &&
+    value.length >= LIMITS.passwordMin &&
+    value.length <= LIMITS.passwordMax
+  );
+}
+
+/** True when an optional time value is blank or a valid 12/24-hour time. */
+export function isValidOptionalTime(value) {
+  const normalized = normalizeTime(value);
+  return normalized !== null;
+}
+
+/** True when an optional time range is empty or the end is after the start. */
+export function isValidTimeRange(start, end) {
+  if (!start || !end) return true;
+  const [sh, sm] = start.split(":").map(Number);
+  const [eh, em] = end.split(":").map(Number);
+  return eh * 60 + em > sh * 60 + sm;
 }
 
 /**
@@ -37,6 +92,7 @@ export function isValidEmail(value) {
  */
 export function normalizeTime(value) {
   if (value === undefined || value === null) return "";
+  if (typeof value !== "string" && typeof value !== "number") return null;
   const s = String(value).trim();
   if (!s) return "";
 
@@ -51,9 +107,4 @@ export function normalizeTime(value) {
   }
 
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : null;
-}
-
-/** Basic time format check for optional fields (empty is allowed). */
-export function isValidOptionalTime(value) {
-  return normalizeTime(value) !== null;
 }
