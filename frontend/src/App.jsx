@@ -2341,14 +2341,14 @@ export default function App() {
           {navButton("plan", "Daily plan", ClipboardList)}
           {navButton("workflow", "Task workflow", Layers)}
           {navButton("inbox", "Inbox", Bell, inboxBadge || null)}
-          {navButton("projects", "Projects", FolderKanban, projects.length || null)}
+          {navButton("projects", "Projects", FolderKanban)}
           {canOversee && navButton("overview", "Management overview", BarChart3)}
           {admin && (
             <>
               <p className="nav-label">Administration</p>
               {navButton("sheet", "Sheet dashboard", Layers)}
-              {navButton("employees", "Employees", Users, users.length || null)}
-              {navButton("directories", "Project directories", HardDrive, directories.length || null)}
+              {navButton("employees", "Employees", Users)}
+              {navButton("directories", "Project directories", HardDrive)}
             </>
           )}
         </nav>
