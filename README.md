@@ -279,7 +279,7 @@ Or promote via mongosh: `db.users.updateOne({ email: "user@example.com" }, { $se
 - Login with bcrypt-hashed passwords, 7-day JWT sessions (configurable) and login rate limiting
 - Roles: employee, manager, admin, CEO
 - Daily task entry with suggestions, categories, planned minutes (auto-calculated live from start/end time when both are entered), people, project and status; editing scrolls directly to the task form
-- **Save as template** stores the current task detail fields (category, minutes, times, project, status, working-with person and team notes) per user; saved templates appear first when searching the task detail next time and autofill the whole form when selected (same-title saves update the existing template, and templates can be deleted from the suggestion list)
+- **Save as template** stores the current task detail fields (category, minutes, times, project, status, working-with people and team notes) per user; saved templates appear first when searching the task detail next time and autofill the whole form when selected (same-title saves update the existing template, and templates can be deleted from the suggestion list)
 - Combined **Inbox** section for pending work requests, sent requests and notifications, with one badge for pending requests plus unread notifications
 - Employees see and edit only their own tasks; admins can maintain any employee's sheet
 - Lock rules: past dates locked, future dates open, today auto-locks at 10:30 IST; admin manual lock/unlock overrides. Locked sheets allow changing only task status; other task fields, add and delete are disabled
@@ -319,7 +319,7 @@ Unit tests cover date validation, minutes validation, lock rules, CSV escaping, 
 | `POST /api/tasks/lock/:date`, `POST /api/tasks/unlock/:date` | admin | Manual sheet lock override |
 | `GET/POST /api/task-templates`, `DELETE /api/task-templates/:id` | signed-in | Own reusable task templates (upsert by task title, selectable/autofill in task detail) |
 | `GET /api/users`, `POST /api/users`, `PATCH /api/users/:id` | admin | Employee accounts (including admin password reset) |
-| `GET/POST /api/projects`, `PATCH /api/projects/:id` | signed-in / admin | Project directory |
+| `GET/POST /api/projects`, `PATCH/DELETE /api/projects/:id` | signed-in / admin | Project directory (admin edit/delete) |
 | `GET /api/projects/directories?userId=&projectId=&q=` | admin | One NAS directory per person with person/project filters |
 | `PUT /api/projects/directories` | admin | Set/clear a person's single NAS directory path |
 | `GET /api/reports/ceo.pdf?date=YYYY-MM-DD` | CEO | Daily AI-assisted executive PDF brief with actionable insights |

@@ -41,17 +41,54 @@ function parseCategory(value, fallback = "Assignment") {
   return TASK_CATEGORIES.includes(category) ? category : null;
 }
 
-async function resolveWithUser(withUserId, ownerId) {
-  if (withUserId === undefined || withUserId === null || withUserId === "") return { user: null };
-  if (typeof withUserId !== "string") return { error: "Select another active person to work with." };
-  const id = withUserId.trim();
-  if (!id) return { user: null };
-  if (!isValidObjectId(id) || String(ownerId) === id) {
-    return { error: "Select another active person to work with." };
+const MAX_WITH_USERS = 50;
+
+function readWithUsersInput(body) {
+  if (body?.withUserIds !== undefined) {
+    return { provided: true, raw: body.withUserIds };
   }
-  const user = await User.findOne({ _id: id, active: true }).select("_id name");
-  if (!user) return { error: "Selected person was not found or is inactive." };
-  return { user };
+  if (body?.withUserId !== undefined) {
+    const legacy = body.withUserId;
+    if (legacy === null || legacy === "") return { provided: true, raw: [] };
+    return { provided: true, raw: [legacy] };
+  }
+  return { provided: false, raw: [] };
+}
+
+async function resolveWithUsers(raw, ownerId) {
+  if (raw === undefined || raw === null || raw === "") return { users: [] };
+  let list;
+  if (Array.isArray(raw)) list = raw;
+  else if (typeof raw === "string") list = [raw];
+  else return { error: "Select another active person to work with." };
+
+  if (list.length > MAX_WITH_USERS) {
+    return { error: `Select up to ${MAX_WITH_USERS} people to work with.` };
+  }
+
+  const ids = [];
+  for (const entry of list) {
+    if (typeof entry !== "string") {
+      return { error: "Select another active person to work with." };
+    }
+    const id = entry.trim().toLowerCase();
+    if (!id) continue;
+    if (!isValidObjectId(id) || String(ownerId).toLowerCase() === id) {
+      return { error: "Select another active person to work with." };
+    }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  if (ids.length > MAX_WITH_USERS) {
+    return { error: `Select up to ${MAX_WITH_USERS} people to work with.` };
+  }
+  if (!ids.length) return { users: [] };
+
+  const found = await User.find({ _id: { $in: ids }, active: true }).select("_id name").lean();
+  if (found.length !== ids.length) {
+    return { error: "Selected person was not found or is inactive." };
+  }
+  const byId = new Map(found.map((user) => [String(user._id), user]));
+  return { users: ids.map((id) => byId.get(id)) };
 }
 
 async function resolveProject(value) {
@@ -257,9 +294,12 @@ r.post(
       owner = u._id;
     }
 
-    const withLookup = await resolveWithUser(req.body.withUserId, owner);
+    const withInput = readWithUsersInput(req.body);
+    const withLookup = withInput.provided
+      ? await resolveWithUsers(withInput.raw, owner)
+      : { users: [] };
     if (withLookup.error) return res.status(400).json({ message: withLookup.error });
-    const withUser = withLookup.user;
+    const withUsers = withLookup.users;
 
     const task = await Task.create({
       user: owner,
@@ -270,36 +310,41 @@ r.post(
       startTime: start,
       endTime: end,
       withPeople,
-      withUsers: withUser ? [withUser._id] : [],
+      withUsers: withUsers.map((user) => user._id),
       project: projectId,
       ...(status !== undefined ? { status } : {})
     });
 
-    let request = null;
-    if (withUser) {
+    let requests = [];
+    if (withUsers.length) {
       try {
-        request = await WorkRequest.create({
-          task: task._id,
-          from: owner,
-          to: withUser._id,
-          status: "Pending"
-        });
+        requests = await WorkRequest.insertMany(
+          withUsers.map((user) => ({
+            task: task._id,
+            from: owner,
+            to: user._id,
+            status: "Pending"
+          }))
+        );
       } catch (e) {
         await task.deleteOne();
         throw e;
       }
-      logActivity("Work request sent", {
-        userId: String(req.user._id),
-        requestId: String(request._id),
-        taskId: String(task._id),
-        to: String(withUser._id)
-      });
+      for (const request of requests) {
+        logActivity("Work request sent", {
+          userId: String(req.user._id),
+          requestId: String(request._id),
+          taskId: String(task._id),
+          to: String(request.to)
+        });
+      }
     }
 
     res.status(201).json({
       task,
-      requestSent: Boolean(request),
-      requestedWith: withUser ? { id: withUser._id, name: withUser.name } : null
+      requestSent: requests.length > 0,
+      requestedWith: withUsers.map((user) => ({ id: user._id, name: user.name })),
+      requestCount: requests.length
     });
   })
 );
@@ -428,30 +473,24 @@ r.patch(
     }
 
     const finalOwnerId = String(nextOwner || t.user);
-    const currentTargetId = t.withUsers?.[0] ? String(t.withUsers[0]) : "";
-    let nextWithTargetId = currentTargetId;
-    let nextWithTarget = null;
-    let withTargetChanged = false;
-    let requestToCreate = null;
+    const currentWithIds = (t.withUsers || []).map((id) => String(id));
+    const withInput = readWithUsersInput(req.body);
+    let desiredWithUsers = [];
+    let desiredWithIds = currentWithIds;
 
-    if (req.body.withUserId !== undefined) {
-      if (typeof req.body.withUserId !== "string") {
-        return res.status(400).json({ message: "Select another active person to work with." });
-      }
-      const newTargetId = req.body.withUserId.trim();
-      if (newTargetId && newTargetId === finalOwnerId) {
-        return res.status(400).json({ message: "Select another person to work with." });
-      }
-      if (newTargetId !== currentTargetId) {
-        if (newTargetId) {
-          const lookup = await resolveWithUser(newTargetId, finalOwnerId);
-          if (lookup.error) return res.status(400).json({ message: lookup.error });
-          nextWithTarget = lookup.user;
-        }
-        withTargetChanged = true;
-        nextWithTargetId = newTargetId;
-      }
+    if (withInput.provided) {
+      const lookup = await resolveWithUsers(withInput.raw, finalOwnerId);
+      if (lookup.error) return res.status(400).json({ message: lookup.error });
+      desiredWithUsers = lookup.users;
+      desiredWithIds = desiredWithUsers.map((user) => String(user._id));
+    } else if (finalOwnerId !== oldOwnerId) {
+      desiredWithIds = currentWithIds.filter((id) => id !== finalOwnerId);
     }
+
+    const removedWithIds = currentWithIds.filter((id) => !desiredWithIds.includes(id));
+    const addedWithUsers = desiredWithUsers.filter(
+      (user) => !currentWithIds.includes(String(user._id))
+    );
 
     // All input is valid; apply changes now.
     if (targetDate !== t.date) {
@@ -471,41 +510,23 @@ r.patch(
     if (nextProject !== undefined) t.project = nextProject;
     if (nextOwner) t.user = nextOwner;
 
-    if (withTargetChanged) {
+    if (removedWithIds.length) {
       await WorkRequest.updateMany(
-        {
-          task: t._id,
-          status: "Pending",
-          ...(nextWithTarget ? { to: { $ne: nextWithTarget._id } } : {})
-        },
+        { task: t._id, status: "Pending", to: { $in: removedWithIds } },
         { $set: { status: "Cancelled", respondedAt: new Date() } }
       );
-      t.withUsers = nextWithTarget ? [nextWithTarget._id] : [];
-
-      if (nextWithTarget) {
-        const existing = await WorkRequest.exists({
-          task: t._id,
-          to: nextWithTarget._id,
-          status: "Pending"
-        });
-        if (!existing) requestToCreate = nextWithTarget;
-      }
     }
-
     if (finalOwnerId !== oldOwnerId) {
-      if ((t.withUsers || []).some((id) => String(id) === finalOwnerId)) {
-        await WorkRequest.updateMany(
-          { task: t._id, status: "Pending" },
-          { $set: { status: "Cancelled", respondedAt: new Date() } }
-        );
-        t.withUsers = (t.withUsers || []).filter((id) => String(id) !== finalOwnerId);
-        requestToCreate = null;
-      } else {
-        await WorkRequest.updateMany(
-          { task: t._id, status: "Pending" },
-          { $set: { from: t.user } }
-        );
-      }
+      await WorkRequest.updateMany(
+        { task: t._id, status: "Pending" },
+        { $set: { from: finalOwnerId } }
+      );
+    }
+    if (
+      currentWithIds.length !== desiredWithIds.length ||
+      currentWithIds.some((id, index) => id !== desiredWithIds[index])
+    ) {
+      t.withUsers = desiredWithIds;
     }
 
     // Normalise legacy values (e.g. "09:10 am") whenever the task is saved.
@@ -529,31 +550,27 @@ r.patch(
 
     await t.save();
 
-    let requestedWith = null;
-    if (requestToCreate) {
-      const target = await User.findOne({ _id: requestToCreate._id, active: true }).select("_id name");
-      if (target) {
-        const existing = await WorkRequest.exists({
-          task: t._id,
-          to: target._id,
-          status: "Pending"
-        });
-        if (!existing) {
-          const request = await WorkRequest.create({
-            task: t._id,
-            from: t.user,
-            to: target._id,
-            status: "Pending"
-          });
-          requestedWith = { id: target._id, name: target.name };
-          logActivity("Work request sent", {
-            userId: String(req.user._id),
-            requestId: String(request._id),
-            taskId: String(t._id),
-            to: String(target._id)
-          });
-        }
-      }
+    const requestedWith = [];
+    for (const target of addedWithUsers) {
+      const existing = await WorkRequest.exists({
+        task: t._id,
+        to: target._id,
+        status: "Pending"
+      });
+      if (existing) continue;
+      const request = await WorkRequest.create({
+        task: t._id,
+        from: t.user,
+        to: target._id,
+        status: "Pending"
+      });
+      requestedWith.push({ id: target._id, name: target.name });
+      logActivity("Work request sent", {
+        userId: String(req.user._id),
+        requestId: String(request._id),
+        taskId: String(t._id),
+        to: String(target._id)
+      });
     }
 
     logActivity("Task updated", {
@@ -561,7 +578,12 @@ r.patch(
       taskId: String(t._id),
       date: t.date
     });
-    res.json({ task: t, requestSent: Boolean(requestedWith), requestedWith });
+    res.json({
+      task: t,
+      requestSent: requestedWith.length > 0,
+      requestedWith,
+      requestCount: requestedWith.length
+    });
   })
 );
 
@@ -580,15 +602,78 @@ r.delete(
       return res.status(423).json({ message: "This planning sheet is locked. Unlock it before deleting tasks." });
     }
 
+    const actorName = req.user.name || "A colleague";
+    const deletionTime = new Date();
+    const notifications = [];
+    const notified = new Set();
+    const addNotification = (userId, title, message) => {
+      const key = `${String(userId)}|${title}`;
+      if (String(userId) === String(req.user._id) || notified.has(key)) return;
+      notified.add(key);
+      notifications.push({
+        user: userId,
+        title,
+        message,
+        type: "work-request-deleted"
+      });
+    };
+
+    // If this task is an accepted copy, remove only this person's copy and notify the other people involved.
+    const acceptedCopies = await WorkRequest.find({ acceptedTask: t._id }).lean();
+    for (const request of acceptedCopies) {
+      await WorkRequest.updateOne(
+        { _id: request._id },
+        { $set: { status: "Removed", respondedAt: deletionTime, acceptedTask: null } }
+      );
+      addNotification(
+        request.from,
+        "Accepted task deleted",
+        `${actorName} deleted the accepted task "${t.title}" for ${t.date}. Other copies of this task were not deleted.`
+      );
+      const siblings = await WorkRequest.find({
+        task: request.task,
+        status: "Accepted",
+        _id: { $ne: request._id }
+      })
+        .select("to")
+        .lean();
+      for (const sibling of siblings) {
+        addNotification(
+          sibling.to,
+          "Accepted task deleted",
+          `${actorName} deleted the accepted task "${t.title}" for ${t.date}. Other copies of this task were not deleted.`
+        );
+      }
+    }
+
+    // If this task is the original shared task, keep accepted copies and let those people know.
     await WorkRequest.updateMany(
       { task: t._id, status: "Pending" },
-      { $set: { status: "Cancelled", respondedAt: new Date() } }
+      { $set: { status: "Cancelled", respondedAt: deletionTime } }
     );
+    const acceptedFromOriginal = await WorkRequest.find({
+      task: t._id,
+      status: "Accepted"
+    })
+      .select("to")
+      .lean();
+    for (const request of acceptedFromOriginal) {
+      addNotification(
+        request.to,
+        "Original task deleted",
+        `${actorName} deleted the original task "${t.title}" for ${t.date}. Your accepted copy remains on your sheet.`
+      );
+    }
+    if (notifications.length) {
+      await Notification.insertMany(notifications);
+    }
+
     await t.deleteOne();
     logActivity("Task deleted", {
       userId: String(req.user._id),
       taskId: String(t._id),
-      date: t.date
+      date: t.date,
+      acceptedCopies: acceptedCopies.length
     });
     res.sendStatus(204);
   })

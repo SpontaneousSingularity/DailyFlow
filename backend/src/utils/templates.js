@@ -61,9 +61,28 @@ export function parseTemplateInput(body) {
     return { error: `Other people / team must be ${LIMITS.withPeople} characters or less.` };
   }
 
+  if (body.withUserIds !== undefined && body.withUserIds !== null && !Array.isArray(body.withUserIds)) {
+    return { error: "Select another active person to work with." };
+  }
   if (body.withUserId !== undefined && body.withUserId !== null && typeof body.withUserId !== "string") {
     return { error: "Select another active person to work with." };
   }
+  const rawWithUsers =
+    body.withUserIds !== undefined && body.withUserIds !== null
+      ? body.withUserIds
+      : body.withUserId
+        ? [body.withUserId]
+        : [];
+  if (rawWithUsers.length > 50) return { error: "Select up to 50 people to work with." };
+  const withUserIds = [];
+  for (const entry of rawWithUsers) {
+    if (typeof entry !== "string") return { error: "Select another active person to work with." };
+    const id = entry.trim().toLowerCase();
+    if (!id) continue;
+    if (!/^[a-f\d]{24}$/.test(id)) return { error: "Select another active person to work with." };
+    if (!withUserIds.includes(id)) withUserIds.push(id);
+  }
+  if (withUserIds.length > 50) return { error: "Select up to 50 people to work with." };
   if (body.project !== undefined && body.project !== null && typeof body.project !== "string") {
     return { error: "Selected project was not found." };
   }
@@ -77,7 +96,7 @@ export function parseTemplateInput(body) {
       startTime,
       endTime,
       withPeople,
-      withUserId: String(body.withUserId ?? "").trim(),
+      withUserIds,
       project: String(body.project ?? "").trim(),
       status
     }

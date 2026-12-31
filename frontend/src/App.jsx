@@ -67,7 +67,8 @@ const newTask = () => ({
   startTime: "",
   endTime: "",
   withPeople: "",
-  withUserId: "",
+  withUserIds: [],
+  withDepartmentId: "",
   project: "",
   status: "Planned"
 });
@@ -715,7 +716,10 @@ export default function App() {
   const taskOwnerId = admin ? filterUser : user?.id || user?._id || "";
   const suggestionOwnerId = taskOwnerId;
   const selectablePeople = directoryUsers.filter((u) => String(u._id) !== String(taskOwnerId));
-  const selectedCoworker = directoryUsers.find((u) => String(u._id) === String(form.withUserId));
+  const selectedCoworkers = selectablePeople.filter((u) =>
+    (form.withUserIds || []).map(String).includes(String(u._id))
+  );
+  const selectedDepartment = departments.find((d) => String(d._id) === String(form.withDepartmentId));
   const pendingIncoming = (requestsData.incoming || []).filter((request) => request.status === "Pending");
   const unreadNotifications = notifications.filter((n) => !n.readAt).length;
   const inboxBadge = pendingIncoming.length + unreadNotifications;
@@ -1022,10 +1026,19 @@ export default function App() {
   function applyTemplate(template) {
     const rawProject = template.project?._id || template.project || "";
     const project = projects.some((p) => String(p._id) === String(rawProject)) ? String(rawProject) : "";
-    const rawWithUser = template.withUser?._id || template.withUser || "";
-    const withUserId = selectablePeople.some((u) => String(u._id) === String(rawWithUser))
-      ? String(rawWithUser)
-      : "";
+    const rawWithUsers =
+      Array.isArray(template.withUsers) && template.withUsers.length
+        ? template.withUsers
+        : template.withUser
+          ? [template.withUser]
+          : [];
+    const withUserIds = [
+      ...new Set(
+        rawWithUsers
+          .map((entry) => String(entry?._id || entry || ""))
+          .filter((id) => selectablePeople.some((u) => String(u._id) === id))
+      )
+    ];
     const startTime = toTimeInput(template.startTime);
     const endTime = toTimeInput(template.endTime);
     const storedMinutes = Number(template.plannedMinutes);
@@ -1039,7 +1052,8 @@ export default function App() {
       startTime,
       endTime,
       withPeople: template.withPeople || "",
-      withUserId,
+      withUserIds,
+      withDepartmentId: "",
       project,
       status: STATUSES.includes(template.status) ? template.status : "Planned"
     });
@@ -1210,7 +1224,9 @@ export default function App() {
   }
 
   function startEdit(t) {
-    const primaryWith = t.withUsers?.[0];
+    const withUserIds = (t.withUsers || [])
+      .map((entry) => String(entry?._id || entry || ""))
+      .filter((id) => selectablePeople.some((u) => String(u._id) === id));
     setEditing(t._id);
     setShowTaskModal(true);
     setSuggestionOpen(false);
@@ -1222,7 +1238,8 @@ export default function App() {
       startTime: toTimeInput(t.startTime),
       endTime: toTimeInput(t.endTime),
       withPeople: t.withPeople || "",
-      withUserId: primaryWith?._id || primaryWith || "",
+      withUserIds: [...new Set(withUserIds)],
+      withDepartmentId: "",
       project: t.project?._id || "",
       status: t.status || "Planned"
     });
@@ -1230,7 +1247,7 @@ export default function App() {
 
   async function saveTask(e) {
     e.preventDefault();
-    const departmentTarget = admin && String(form.withUserId || "").startsWith("department:");
+    const departmentTarget = admin && Boolean(form.withDepartmentId);
     const statusOnly = locked && Boolean(editing);
     if (admin && !filterUser && !editing && !departmentTarget) {
       notify("error", "Select an employee or choose a department in Working with.");
@@ -1278,9 +1295,10 @@ export default function App() {
             plannedMinutes: Number(calculatedMinutes ?? form.plannedMinutes),
             date,
             ...(admin && !departmentTarget && (filterUser || !editing) ? { userId: filterUser } : {}),
+            withUserIds: departmentTarget ? [] : [...new Set((form.withUserIds || []).map(String))],
             ...(departmentTarget ? {
-              departmentId: form.withUserId.slice("department:".length),
-              departmentName: departments.find((d) => String(d._id) === form.withUserId.slice("department:".length))?.name
+              departmentId: form.withDepartmentId,
+              departmentName: selectedDepartment?.name
             } : {})
           };
       const response = editing
@@ -1290,7 +1308,15 @@ export default function App() {
         ? `Task assigned to ${response.assignedCount} active employees in ${response.department}.`
         : statusOnly ? "Task status updated." : editing ? "Task updated." : "Task added.";
       if (response?.requestSent) {
-        message += ` Request sent to ${response.requestedWith?.name || "the selected person"}.`;
+        const requested = Array.isArray(response.requestedWith)
+          ? response.requestedWith
+          : response.requestedWith
+            ? [response.requestedWith]
+            : [];
+        message +=
+          requested.length > 1
+            ? ` Requests sent to ${requested.length} people.`
+            : ` Request sent to ${requested[0]?.name || "the selected person"}.`;
       }
       notify("success", message);
       setForm(newTask());
@@ -1331,17 +1357,21 @@ export default function App() {
       notify("error", "Planned minutes must be a whole number from 1 to 1440.");
       return;
     }
-    const withUserId = String(form.withUserId || "").startsWith("department:") ? "" : form.withUserId || "";
+    const withUserIds = form.withDepartmentId ? [] : [...new Set((form.withUserIds || []).map(String))];
     setTemplateSaving(true);
     try {
       const res = await api("/task-templates", {
         method: "POST",
         body: JSON.stringify({
-          ...form,
           title,
+          category: form.category,
           plannedMinutes: minutes,
-          withUserId,
-          project: form.project || ""
+          startTime: form.startTime,
+          endTime: form.endTime,
+          withPeople: form.withPeople,
+          withUserIds,
+          project: form.project || "",
+          status: form.status
         })
       });
       setTemplatesVersion((v) => v + 1);
@@ -3105,37 +3135,101 @@ export default function App() {
 
                   <div className="field span-2">
                     <span>
-                      Working with <i>optional · sends a request</i>
+                      Working with <i>optional — select one or more people; requests are sent</i>
                     </span>
-                    <select
-                      value={form.withUserId}
-                      disabled={locked}
-                      onChange={(e) => setForm({ ...form, withUserId: e.target.value })}
-                    >
-                      <option value="">No DailyFlow person</option>
-                      {admin && departments.length > 0 && <optgroup label="Assign to entire department">
-                        {departments.map((d) => <option key={`department-${d._id}`} value={`department:${d._id}`}>{d.name} · all active members</option>)}
-                      </optgroup>}
-                      <optgroup label="Individual employee">
-                      {selectablePeople.map((u) => (
-                        <option key={u._id} value={u._id}>
-                          {u.name}
-                          {u.department ? ` · ${u.department}` : ""}
-                        </option>
-                      ))}
-                      </optgroup>
-                    </select>
-                    {form.withUserId && (
+                    <div className="chip-picker coworker-picker" role="group" aria-label="Working with">
+                      {selectablePeople.map((u) => {
+                        const selected = (form.withUserIds || [])
+                          .map(String)
+                          .includes(String(u._id));
+                        return (
+                          <button
+                            type="button"
+                            key={u._id}
+                            className={selected ? "pick-chip selected" : "pick-chip"}
+                            disabled={locked || Boolean(form.withDepartmentId)}
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setForm({
+                                ...form,
+                                withDepartmentId: "",
+                                withUserIds: selected
+                                  ? (form.withUserIds || []).filter(
+                                      (id) => String(id) !== String(u._id)
+                                    )
+                                  : [
+                                      ...new Set([
+                                        ...(form.withUserIds || []).map(String),
+                                        String(u._id)
+                                      ])
+                                    ]
+                              })
+                            }
+                          >
+                            {selected && <CheckCircle2 size={13} />}
+                            {u.name}
+                            {u.department ? ` — ${u.department}` : ""}
+                          </button>
+                        );
+                      })}
+                      {selectablePeople.length === 0 && (
+                        <span className="muted">No other active employees available.</span>
+                      )}
+                    </div>
+                    {selectedCoworkers.length > 0 && (
                       <p className="collab-note">
                         <Bell size={13} />
                         <span>
-                          {String(form.withUserId).startsWith("department:")
-                            ? `This task will be added directly to every active employee's sheet in ${departments.find((d) => String(d._id) === form.withUserId.slice(11))?.name || "the selected department"}.`
-                            : <>A request will be sent to <b>{selectedCoworker?.name || "the selected person"}</b>. If accepted, this task is added to their sheet for {date}.</>}
+                          {selectedCoworkers.length === 1 ? (
+                            <>
+                              A request will be sent to <b>{selectedCoworkers[0].name}</b>.
+                            </>
+                          ) : (
+                            <>
+                              Requests will be sent to{" "}
+                              <b>{selectedCoworkers.map((u) => u.name).join(", ")}</b>.
+                            </>
+                          )}{" "}
+                          If accepted, this task is added to their sheet for {date}.
                         </span>
                       </p>
                     )}
                   </div>
+
+                  {admin && !editing && (
+                    <label className="field span-2">
+                      <span>
+                        Or assign to an entire department <i>optional</i>
+                      </span>
+                      <select
+                        value={form.withDepartmentId}
+                        disabled={locked}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            withDepartmentId: e.target.value,
+                            withUserIds: e.target.value ? [] : form.withUserIds
+                          })
+                        }
+                      >
+                        <option value="">No department-wide assignment</option>
+                        {departments.map((d) => (
+                          <option key={`department-${d._id}`} value={d._id}>
+                            {d.name} — all active members
+                          </option>
+                        ))}
+                      </select>
+                      {selectedDepartment && (
+                        <p className="collab-note">
+                          <Bell size={13} />
+                          <span>
+                            This task will be added directly to every active employee&apos;s sheet in{" "}
+                            {selectedDepartment.name}.
+                          </span>
+                        </p>
+                      )}
+                    </label>
+                  )}
 
                   <label className="field span-2">
                     <span>
@@ -3155,7 +3249,7 @@ export default function App() {
                       disabled={
                         saving ||
                         (locked && !editing) ||
-                        (admin && !filterUser && !editing && !String(form.withUserId || "").startsWith("department:"))
+                        (admin && !filterUser && !editing && !form.withDepartmentId)
                       }
                     >
                       {saving ? (

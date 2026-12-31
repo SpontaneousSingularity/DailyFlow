@@ -14,6 +14,7 @@ r.use(auth);
 function templateQuery(userId) {
   return TaskTemplate.find({ user: userId })
     .populate("withUser", "name department")
+    .populate("withUsers", "name department")
     .populate("project", "projectNumber title")
     .sort({ updatedAt: -1, title: 1 })
     .limit(200)
@@ -33,16 +34,19 @@ r.post(
   asyncHandler(async (req, res) => {
     const parsed = parseTemplateInput(req.body);
     if (parsed.error) return res.status(400).json({ message: parsed.error });
-    const { withUserId, project, ...fields } = parsed.value;
+    const { withUserIds = [], project, ...fields } = parsed.value;
 
-    let withUser = null;
-    if (withUserId) {
-      if (!isValidObjectId(withUserId) || String(req.user._id) === withUserId) {
+    let validWithUsers = [];
+    if (withUserIds.length) {
+      if (withUserIds.some((id) => !isValidObjectId(id) || String(req.user._id) === String(id))) {
         return res.status(400).json({ message: "Select another active person to work with." });
       }
-      const user = await User.findOne({ _id: withUserId, active: true }).select("_id");
-      if (!user) return res.status(400).json({ message: "Selected person was not found or is inactive." });
-      withUser = user._id;
+      const found = await User.find({ _id: { $in: withUserIds }, active: true }).select("_id").lean();
+      if (found.length !== withUserIds.length) {
+        return res.status(400).json({ message: "Selected person was not found or is inactive." });
+      }
+      const byId = new Map(found.map((user) => [String(user._id), user._id]));
+      validWithUsers = withUserIds.map((id) => byId.get(id));
     }
 
     let projectId = null;
@@ -55,7 +59,12 @@ r.post(
       projectId = projectDoc._id;
     }
 
-    const fieldsToSave = { ...fields, withUser, project: projectId };
+    const fieldsToSave = {
+      ...fields,
+      withUser: validWithUsers[0] || null,
+      withUsers: validWithUsers,
+      project: projectId
+    };
     const existing = await TaskTemplate.findOne({ user: req.user._id, titleKey: fields.titleKey });
     let template;
     if (existing) {
@@ -67,6 +76,7 @@ r.post(
 
     const saved = await TaskTemplate.findById(template._id)
       .populate("withUser", "name department")
+      .populate("withUsers", "name department")
       .populate("project", "projectNumber title")
       .lean();
 

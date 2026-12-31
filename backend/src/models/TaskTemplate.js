@@ -11,6 +11,7 @@ const taskTemplateSchema = new mongoose.Schema(
     endTime: { type: String, default: "" },
     withPeople: { type: String, default: "" },
     withUser: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    withUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     project: { type: mongoose.Schema.Types.ObjectId, ref: "Project", default: null },
     status: {
       type: String,

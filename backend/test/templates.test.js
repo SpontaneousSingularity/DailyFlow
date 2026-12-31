@@ -30,10 +30,27 @@ test("parseTemplateInput normalizes a complete task template", () => {
     startTime: "09:15",
     endTime: "10:00",
     withPeople: "Design team",
-    withUserId: "507f1f77bcf86cd799439011",
+    withUserIds: ["507f1f77bcf86cd799439011"],
     project: "507f1f77bcf86cd799439012",
     status: "In Progress"
   });
+});
+
+test("parseTemplateInput accepts multiple working-with people", () => {
+  const parsed = parseTemplateInput({
+    title: "Review",
+    plannedMinutes: 30,
+    withUserIds: [
+      " 507f1f77bcf86cd799439011 ",
+      "507f1f77bcf86cd799439012",
+      "507f1f77bcf86cd799439011"
+    ]
+  });
+  assert.equal(parsed.error, undefined);
+  assert.deepEqual(parsed.value.withUserIds, [
+    "507f1f77bcf86cd799439011",
+    "507f1f77bcf86cd799439012"
+  ]);
 });
 
 test("parseTemplateInput allows optional fields to be blank and applies defaults", () => {
@@ -46,7 +63,7 @@ test("parseTemplateInput allows optional fields to be blank and applies defaults
     startTime: "",
     endTime: "",
     withPeople: "",
-    withUserId: "",
+    withUserIds: [],
     project: "",
     status: "Planned"
   });
@@ -67,4 +84,6 @@ test("parseTemplateInput rejects invalid template fields", () => {
     /End time/
   );
   assert.match(parseTemplateInput({ title: "Task", plannedMinutes: 30, status: "Done" }).error, /status/);
+  assert.match(parseTemplateInput({ title: "Task", plannedMinutes: 30, withUserIds: "bad" }).error, /person/);
+  assert.match(parseTemplateInput({ title: "Task", plannedMinutes: 30, withUserIds: ["bad"] }).error, /person/);
 });

@@ -1808,7 +1808,8 @@ h4 {
   color: var(--success);
 }
 .request-status.declined,
-.request-status.cancelled {
+.request-status.cancelled,
+.request-status.removed {
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -2098,6 +2099,13 @@ h4 {
   background: var(--primary);
   border-color: var(--primary);
   color: #fff;
+}
+.pick-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.coworker-picker {
+  margin-top: 6px;
 }
 .project-grid {
   display: grid;

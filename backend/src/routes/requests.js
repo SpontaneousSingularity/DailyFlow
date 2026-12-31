@@ -113,7 +113,13 @@ r.post(
         startTime,
         endTime,
         withPeople: String(source.withPeople || "").trim().slice(0, LIMITS.withPeople),
-        withUsers: [source.user],
+        withUsers: [
+          ...new Set(
+            [source.user, ...(source.withUsers || [])]
+              .map((id) => String(id))
+              .filter((id) => id !== String(req.user._id))
+          )
+        ],
         project: source.project || null,
         status: "Planned"
       });
