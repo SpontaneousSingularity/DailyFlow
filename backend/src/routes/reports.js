@@ -73,7 +73,7 @@ function renderInsights(doc, ai) {
   doc.moveDown(0.35);
 
   ai.insights.forEach((insight, index) => {
-    ensureSpace(doc, 96);
+    ensureSpace(doc, 118);
     const top = doc.y;
     const color = PRIORITY_COLORS[insight.priority] || PRIORITY_COLORS.Medium;
     const label = String(insight.priority || "Medium").toUpperCase();
@@ -98,11 +98,87 @@ function renderInsights(doc, ai) {
     doc.moveDown(0.15);
     doc.font("Helvetica-Bold").fillColor(COLORS.teal).text("Action: ", { continued: true });
     doc.font("Helvetica").fillColor(COLORS.body).text(insight.action, { lineGap: 1.5 });
+    if (insight.measure) {
+      doc.moveDown(0.1);
+      doc.font("Helvetica-Bold").fillColor(COLORS.ink).text("Measure: ", { continued: true });
+      doc.font("Helvetica").fillColor(COLORS.body).text(insight.measure, { lineGap: 1.5 });
+    }
     doc.moveDown(0.45);
 
     if (index < ai.insights.length - 1) {
       doc.moveTo(48, doc.y).lineTo(doc.page.width - 48, doc.y).lineWidth(0.5).strokeColor(COLORS.line).stroke();
       doc.moveDown(0.45);
+    }
+  });
+}
+
+function renderDepartmentInsights(doc, ai, analytics) {
+  const departments = analytics.departmentInsights || [];
+  if (!departments.length) {
+    doc.font("Helvetica").fontSize(10).fillColor(COLORS.body).text("No department data was recorded for this report.");
+    return;
+  }
+  const insightByDept = new Map(
+    (ai.departmentInsights || []).map((item) => [String(item.department || "").trim().toLowerCase(), item])
+  );
+  departments.forEach((dept, index) => {
+    ensureSpace(doc, 136);
+    const insight = insightByDept.get(String(dept.name).trim().toLowerCase());
+    const top = doc.y;
+    const priority = insight?.priority || "Medium";
+    const color = PRIORITY_COLORS[priority] || PRIORITY_COLORS.Medium;
+    const label = priority.toUpperCase();
+
+    doc.font("Helvetica-Bold").fontSize(7.5);
+    const pillWidth = doc.widthOfString(label) + 13;
+    doc.roundedRect(48, top, pillWidth, 14, 7).fill(color);
+    doc.fillColor(COLORS.white).font("Helvetica-Bold").fontSize(7.5).text(label, 54.5, top + 3.7, {
+      lineBreak: false
+    });
+
+    doc.fillColor(COLORS.ink).font("Helvetica-Bold").fontSize(11.5);
+    doc.text(dept.name, 48 + pillWidth + 8, top - 1, {
+      width: doc.page.width - doc.page.margins.left - doc.page.margins.right - pillWidth - 8
+    });
+    doc.y = Math.max(doc.y, top + 17);
+    doc.x = doc.page.margins.left;
+
+    const participation = dept.headcount
+      ? `${dept.submitted}/${dept.headcount} active employees logged work (${dept.participationRate.toFixed(1)}%)`
+      : "No active employees assigned";
+    const metrics = `${dept.hours.toFixed(2)} h planned (${dept.share.toFixed(1)}% of company hours) · ${dept.tasks} task${dept.tasks === 1 ? "" : "s"} · ${participation}`;
+    doc.font("Helvetica").fontSize(8.6).fillColor(COLORS.muted).text(metrics, { lineGap: 1.2 });
+
+    const details = [];
+    if (dept.topCategory) {
+      details.push(
+        `Top category: ${dept.topCategory.name} (${dept.topCategory.hours.toFixed(2)} h, ${dept.topCategory.share.toFixed(1)}%)`
+      );
+    }
+    details.push(
+      `Status: ${dept.completedTasks} completed, ${dept.statusCounts["In Progress"]} in progress, ${dept.statusCounts["Not Completed"]} not completed, ${dept.statusCounts.Planned} planned`
+    );
+    if (dept.headcount) details.push(`Avg ${dept.avgHoursPerEmployee.toFixed(1)} h per employee`);
+    doc.text(details.join(" · "), { lineGap: 1.2 });
+    doc.moveDown(0.25);
+
+    if (insight) {
+      doc.font("Helvetica-Bold").fillColor(COLORS.ink).fontSize(9.1).text("Finding: ", { continued: true });
+      doc.font("Helvetica").fillColor(COLORS.body).text(insight.finding, { lineGap: 1.5 });
+      doc.moveDown(0.1);
+      doc.font("Helvetica-Bold").fillColor(COLORS.teal).text("Action: ", { continued: true });
+      doc.font("Helvetica").fillColor(COLORS.body).text(insight.action, { lineGap: 1.5 });
+      if (insight.measure) {
+        doc.moveDown(0.1);
+        doc.font("Helvetica-Bold").fillColor(COLORS.ink).text("Measure: ", { continued: true });
+        doc.font("Helvetica").fillColor(COLORS.body).text(insight.measure, { lineGap: 1.5 });
+      }
+      doc.moveDown(0.5);
+    }
+
+    if (index < departments.length - 1) {
+      doc.moveTo(48, doc.y).lineTo(doc.page.width - 48, doc.y).lineWidth(0.5).strokeColor(COLORS.line).stroke();
+      doc.moveDown(0.5);
     }
   });
 }
@@ -287,13 +363,23 @@ r.get(
       }
     }
 
+    // Per-department actionable insights with deterministic metrics
+    sectionTitle(doc, "Department insights & next actions");
+    doc
+      .font("Helvetica-Oblique")
+      .fontSize(8)
+      .fillColor(COLORS.muted)
+      .text("Per-department findings, actions and follow-up measures are grounded only in the department metrics shown.");
+    doc.moveDown(0.5);
+    renderDepartmentInsights(doc, ai, analytics);
+
     doc.moveDown(1.2);
     doc
       .font("Helvetica-Oblique")
       .fontSize(8)
       .fillColor(COLORS.muted)
       .text(
-        "Notes: Insights are AI-assisted (with rule-based fallback) and grounded only in the planned work data in this report. " +
+        "Notes: Main and per-department insights are AI-assisted (with rule-based fallback) and grounded only in the planned work data in this report. " +
           "Planned minutes are self-reported plans, not verified actual time or a measure of individual productivity. " +
           "Status-based delay signals depend on employees updating task status."
       );
@@ -312,7 +398,8 @@ r.get(
       tasks: snapshot.tasksPlanned,
       aiSource: ai.source,
       aiModel: ai.model || null,
-      insights: ai.insights.length
+      insights: ai.insights.length,
+      departmentInsights: (ai.departmentInsights || []).length
     });
     doc.end();
   })

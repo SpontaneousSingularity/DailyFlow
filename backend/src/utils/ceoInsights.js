@@ -119,6 +119,9 @@ export function buildCeoAnalytics({
 
   const activeEmployees = staff.length;
   const activeEmployeeIds = new Set(staff.map((u) => String(u._id)));
+  const staffDepartmentById = new Map(
+    staff.map((u) => [String(u._id), String(u.department || "").trim() || "Unassigned"])
+  );
   const taskUserIds = new Set(tasks.filter((t) => t.user).map((t) => String(t.user._id || t.user)));
   const submitted = [...taskUserIds].filter((id) => activeEmployeeIds.has(id)).length;
   const missing = Math.max(0, activeEmployees - submitted);
@@ -127,6 +130,7 @@ export function buildCeoAnalytics({
     .map((u) => ({ name: u.name || "Unnamed employee", department: String(u.department || "").trim() || "Unassigned" }));
 
   const employeeDayKeys = new Set();
+  const departmentEmployeeDayKeys = new Map();
   const taskDates = new Set();
   for (const t of tasks) {
     const taskDate = t.date || resolvedEnd;
@@ -135,6 +139,11 @@ export function buildCeoAnalytics({
       if (t.user) {
         const id = String(t.user._id || t.user);
         employeeDayKeys.add(`${id}|${taskDate}`);
+        if (activeEmployeeIds.has(id)) {
+          const deptName = staffDepartmentById.get(id) || "Unassigned";
+          if (!departmentEmployeeDayKeys.has(deptName)) departmentEmployeeDayKeys.set(deptName, new Set());
+          departmentEmployeeDayKeys.get(deptName).add(`${id}|${taskDate}`);
+        }
       }
     }
   }
@@ -538,6 +547,264 @@ export function buildCeoAnalytics({
     .sort((a, b) => b.spanDays - a.spanDays || b.totalHours - a.totalHours)
     .slice(0, 8);
 
+  // ---- Per-department insights (deterministic inputs for AI and fallback actions) ----
+  const departmentTaskStats = new Map();
+  for (const t of tasks) {
+    const name = String(t.user?.department || "").trim() || "Unassigned";
+    let s = departmentTaskStats.get(name);
+    if (!s) {
+      s = {
+        minutes: 0,
+        tasks: 0,
+        activeAuthors: new Set(),
+        categoryMap: new Map(),
+        statusCounts: { Completed: 0, "In Progress": 0, "Not Completed": 0, Planned: 0 },
+        statusMinutes: { Completed: 0, "In Progress": 0, "Not Completed": 0, Planned: 0 }
+      };
+      departmentTaskStats.set(name, s);
+    }
+    const minutes = Number(t.plannedMinutes) || 0;
+    s.tasks += 1;
+    s.minutes += minutes;
+    const authorId = t.user?._id ? String(t.user._id) : t.user ? String(t.user) : null;
+    if (authorId && activeEmployeeIds.has(authorId)) s.activeAuthors.add(authorId);
+    const cat = String(t.category || "Uncategorized").trim() || "Uncategorized";
+    const c = s.categoryMap.get(cat) || { minutes: 0, tasks: 0 };
+    c.minutes += minutes;
+    c.tasks += 1;
+    s.categoryMap.set(cat, c);
+    const status = ["Completed", "In Progress", "Not Completed", "Planned"].includes(t.status)
+      ? t.status
+      : "Planned";
+    s.statusCounts[status] += 1;
+    s.statusMinutes[status] += minutes;
+  }
+
+  const departmentHistory = new Map();
+  for (const t of historyTasks) {
+    const user = t.user && typeof t.user === "object" ? t.user : null;
+    if (!user) continue;
+    const deptName = String(user.department || "").trim() || "Unassigned";
+    const norm = normalizeTitle(t.title);
+    if (!norm) continue;
+    const taskDate = t.date || resolvedEnd;
+    const minutes = Number(t.plannedMinutes) || 0;
+    const status = t.status || "Planned";
+    let h = departmentHistory.get(deptName);
+    if (!h) {
+      h = { recurring: new Map(), delayed: new Map() };
+      departmentHistory.set(deptName, h);
+    }
+    let rec = h.recurring.get(norm);
+    if (!rec) {
+      rec = {
+        title: String(t.title || "").trim(),
+        occurrences: 0,
+        totalMinutes: 0,
+        dates: new Set(),
+        firstDate: taskDate,
+        lastDate: taskDate,
+        latestStatus: status,
+        completed: 0,
+        notCompleted: 0,
+        inProgress: 0,
+        periodOccurrences: 0,
+        recentOccurrences: 0
+      };
+      h.recurring.set(norm, rec);
+    }
+    rec.occurrences += 1;
+    rec.totalMinutes += minutes;
+    rec.dates.add(taskDate);
+    if (taskDate < rec.firstDate) rec.firstDate = taskDate;
+    if (taskDate > rec.lastDate) {
+      rec.lastDate = taskDate;
+      rec.latestStatus = status;
+      rec.title = String(t.title || "").trim();
+    }
+    if (status === "Completed") rec.completed += 1;
+    if (status === "Not Completed") rec.notCompleted += 1;
+    if (status === "In Progress") rec.inProgress += 1;
+    if (taskDate >= resolvedStart && taskDate <= resolvedEnd) rec.periodOccurrences += 1;
+    if (taskDate >= recentCutoff && taskDate <= resolvedEnd) rec.recentOccurrences += 1;
+
+    if (["Not Completed", "In Progress"].includes(status)) {
+      let dl = h.delayed.get(norm);
+      if (!dl) {
+        dl = {
+          title: String(t.title || "").trim(),
+          occurrences: 0,
+          notCompleted: 0,
+          inProgress: 0,
+          totalMinutes: 0,
+          firstDate: taskDate,
+          lastDate: taskDate,
+          latestStatus: status,
+          periodOccurrences: 0,
+          periodMinutes: 0
+        };
+        h.delayed.set(norm, dl);
+      }
+      dl.occurrences += 1;
+      dl.totalMinutes += minutes;
+      if (status === "Not Completed") dl.notCompleted += 1;
+      else dl.inProgress += 1;
+      if (taskDate < dl.firstDate) dl.firstDate = taskDate;
+      if (taskDate >= dl.lastDate) {
+        dl.lastDate = taskDate;
+        dl.latestStatus = status;
+        dl.title = String(t.title || "").trim();
+      }
+      if (taskDate >= resolvedStart && taskDate <= resolvedEnd) {
+        dl.periodOccurrences += 1;
+        dl.periodMinutes += minutes;
+      }
+    }
+  }
+
+  const departmentNames = new Set([...staffByDepartment.keys(), ...departmentTaskStats.keys()]);
+  const departmentInsights = [...departmentNames]
+    .map((name) => {
+      const deptStaff = staff.filter((u) => (String(u.department || "").trim() || "Unassigned") === name);
+      const deptStaffIds = new Set(deptStaff.map((u) => String(u._id)));
+      const s = departmentTaskStats.get(name);
+      const minutes = s?.minutes || 0;
+      const tasksCount = s?.tasks || 0;
+      const activeAuthors = s?.activeAuthors || new Set();
+      const submittedCount = [...activeAuthors].filter((id) => deptStaffIds.has(id)).length;
+      const headcount = deptStaff.length;
+      const missingCount = Math.max(0, headcount - submittedCount);
+      const missingNames = deptStaff
+        .filter((u) => !activeAuthors.has(String(u._id)))
+        .map((u) => u.name || "Unnamed employee");
+      const employeeDays = departmentEmployeeDayKeys.get(name)?.size || 0;
+      const categoryStats = s?.categoryMap || new Map();
+      const topCatEntry = [...categoryStats.entries()].sort((a, b) => b[1].minutes - a[1].minutes)[0];
+      const statusCounts = s?.statusCounts || {
+        Completed: 0,
+        "In Progress": 0,
+        "Not Completed": 0,
+        Planned: 0
+      };
+      const openTasks = statusCounts["In Progress"] + statusCounts["Not Completed"];
+      const openMinutes =
+        (s?.statusMinutes?.["In Progress"] || 0) + (s?.statusMinutes?.["Not Completed"] || 0);
+
+      const h = departmentHistory.get(name);
+      const delayedList = h
+        ? [...h.delayed.values()]
+            .map((d) => ({
+              title: d.title,
+              occurrences: d.occurrences,
+              notCompleted: d.notCompleted,
+              inProgress: d.inProgress,
+              periodOccurrences: d.periodOccurrences,
+              periodHours: round1(d.periodMinutes / 60),
+              totalHours: round1(d.totalMinutes / 60),
+              spanDays: Math.max(1, dayDiff(d.firstDate, d.lastDate) + 1),
+              latestStatus: d.latestStatus
+            }))
+            .sort(
+              (a, b) =>
+                b.periodOccurrences - a.periodOccurrences ||
+                b.notCompleted - a.notCompleted ||
+                b.occurrences - a.occurrences ||
+                b.spanDays - a.spanDays
+            )
+        : [];
+      const recurringList = h
+        ? [...h.recurring.values()]
+            .filter((p) => p.occurrences >= 2 && p.totalMinutes >= 60)
+            .map((p) => ({
+              title: p.title,
+              occurrences: p.occurrences,
+              distinctDays: p.dates.size,
+              spanDays: Math.max(1, dayDiff(p.firstDate, p.lastDate) + 1),
+              totalMinutes: p.totalMinutes,
+              totalHours: round1(p.totalMinutes / 60),
+              avgMinutes: Math.round(p.totalMinutes / p.occurrences),
+              periodOccurrences: p.periodOccurrences,
+              recentOccurrences: p.recentOccurrences,
+              latestStatus: p.latestStatus
+            }))
+        : [];
+      const longRunning = recurringList
+        .filter((p) => p.spanDays >= 14 && p.distinctDays >= 4 && p.recentOccurrences > 0)
+        .sort((a, b) => b.spanDays - a.spanDays || b.totalMinutes - a.totalMinutes)[0];
+      const repetitive = recurringList
+        .filter((p) => p.distinctDays >= 3 && p.totalMinutes >= 180)
+        .sort(
+          (a, b) =>
+            b.recentOccurrences - a.recentOccurrences ||
+            b.periodOccurrences - a.periodOccurrences ||
+            b.totalMinutes - a.totalMinutes ||
+            b.distinctDays - a.distinctDays
+        )[0];
+      const delayed = delayedList[0];
+
+      return {
+        name,
+        headcount,
+        submitted: submittedCount,
+        missing: missingCount,
+        missingEmployees: missingNames.slice(0, 10),
+        participationRate: headcount ? round1((submittedCount / headcount) * 100) : 0,
+        avgDailySubmissionRate: headcount
+          ? round1((employeeDays / (headcount * periodDays)) * 100)
+          : 0,
+        tasks: tasksCount,
+        minutes,
+        hours: toHours(minutes),
+        share: totalMinutes ? round1((minutes / totalMinutes) * 100) : 0,
+        headcountShare: activeEmployees ? round1((headcount / activeEmployees) * 100) : 0,
+        avgHoursPerEmployee: headcount ? round1(minutes / 60 / headcount) : 0,
+        avgDailyHoursPerEmployee: headcount ? round1(minutes / 60 / headcount / periodDays) : 0,
+        topCategory: topCatEntry
+          ? {
+              name: topCatEntry[0],
+              minutes: topCatEntry[1].minutes,
+              hours: toHours(topCatEntry[1].minutes),
+              share: minutes ? round1((topCatEntry[1].minutes / minutes) * 100) : 0,
+              tasks: topCatEntry[1].tasks
+            }
+          : null,
+        statusCounts,
+        completedTasks: statusCounts.Completed,
+        openTasks,
+        openMinutes,
+        openHours: toHours(openMinutes),
+        completionRate: tasksCount ? round1((statusCounts.Completed / tasksCount) * 100) : 0,
+        topDelayedTask: delayed || null,
+        topLongRunningTask: longRunning
+          ? {
+              title: longRunning.title,
+              distinctDays: longRunning.distinctDays,
+              spanDays: longRunning.spanDays,
+              totalHours: longRunning.totalHours,
+              latestStatus: longRunning.latestStatus
+            }
+          : null,
+        topRepetitiveTask: repetitive
+          ? {
+              title: repetitive.title,
+              occurrences: repetitive.occurrences,
+              distinctDays: repetitive.distinctDays,
+              totalHours: repetitive.totalHours,
+              avgMinutes: repetitive.avgMinutes,
+              periodOccurrences: repetitive.periodOccurrences,
+              recentOccurrences: repetitive.recentOccurrences
+            }
+          : null
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.minutes - a.minutes ||
+        b.tasks - a.tasks ||
+        b.headcount - a.headcount ||
+        a.name.localeCompare(b.name)
+    );
+
   const recentWindowStart = addDays(resolvedEnd, -119);
   const windowStart = recentWindowStart < resolvedStart ? recentWindowStart : resolvedStart;
   const windowDays = Math.max(1, dayDiff(windowStart, resolvedEnd) + 1);
@@ -571,6 +838,7 @@ export function buildCeoAnalytics({
     categories,
     departments,
     departmentHeadcount,
+    departmentInsights,
     statusMix,
     participation: {
       activeEmployees,
@@ -631,6 +899,35 @@ export function buildAiContext(analytics) {
     endDate: analytics.reportDate,
     days: 1
   };
+  const departmentInsights = (analytics.departmentInsights || []).slice(0, 16).map((d) => ({
+    department: d.name,
+    headcount: d.headcount,
+    submitted: d.submitted,
+    missing: d.missing,
+    missingEmployees: (d.missingEmployees || []).slice(0, 5),
+    participationPct: d.participationRate,
+    dailyCoveragePct: d.avgDailySubmissionRate,
+    tasks: d.tasks,
+    hours: d.hours,
+    sharePct: d.share,
+    headcountPct: d.headcountShare,
+    avgHoursPerEmployee: d.avgHoursPerEmployee,
+    topCategory: d.topCategory
+      ? { category: d.topCategory.name, hours: d.topCategory.hours, sharePct: d.topCategory.share }
+      : null,
+    status: {
+      completed: d.completedTasks,
+      inProgress: d.statusCounts["In Progress"],
+      notCompleted: d.statusCounts["Not Completed"],
+      planned: d.statusCounts.Planned
+    },
+    openTasks: d.openTasks,
+    openHours: d.openHours,
+    completionPct: d.completionRate,
+    topDelayedTask: d.topDelayedTask,
+    topLongRunningTask: d.topLongRunningTask,
+    topRepetitiveTask: d.topRepetitiveTask
+  }));
 
   return {
     reportType: analytics.reportType || period.type,
@@ -644,6 +941,7 @@ export function buildAiContext(analytics) {
       headcountPct: d.headcountShare,
       workPct: d.workShare
     })),
+    departmentInsights,
     statusMix: analytics.statusMix,
     participation: {
       activeEmployees: analytics.participation.activeEmployees,
@@ -675,17 +973,174 @@ export function buildAiContext(analytics) {
   };
 }
 
+const PRIORITY_RANK = { High: 0, Medium: 1, Low: 2 };
+
+function periodOf(analytics) {
+  return (
+    analytics.period || {
+      type: analytics.reportType || "daily",
+      startDate: analytics.reportDate,
+      endDate: analytics.reportDate,
+      days: 1
+    }
+  );
+}
+
+/** Rule-based per-department findings/actions used as fallback and to fill gaps in AI output. */
+export function buildFallbackDepartmentInsights(analytics) {
+  const period = periodOf(analytics);
+  const periodName = period.days > 1 ? "this period" : "this date";
+  return (analytics.departmentInsights || []).map((d) => {
+    const headcount = d.headcount || 0;
+    const tasks = d.tasks || 0;
+    const hours = d.hours || 0;
+    const share = d.share || 0;
+    const missing = d.missing || 0;
+    const submitted = d.submitted || 0;
+    const missingNames = (d.missingEmployees || []).filter(Boolean);
+
+    if (!headcount) {
+      return {
+        department: d.name,
+        priority: share >= 10 ? "High" : "Medium",
+        finding: `${tasks} task${tasks === 1 ? "" : "s"} (${hours} h, ${share}% of planned hours) are recorded under ${d.name} with no active employees assigned.`,
+        action: `Assign each ${d.name} task to an active employee with the correct department.`,
+        measure: `Next report: ${d.name} tasks owned by active employees with a department.`
+      };
+    }
+
+    if (!tasks) {
+      return {
+        department: d.name,
+        priority: missing / headcount >= 0.5 ? "High" : "Medium",
+        finding: `None of the ${headcount} active ${d.name} employees logged work ${periodName}; 0 tasks and 0 h were planned.`,
+        action: `Ask the ${d.name} manager to confirm planning entries or explain where ${d.name} work is tracked.`,
+        measure: `Next report: at least one task entry from each of the ${headcount} ${d.name} employees.`
+      };
+    }
+
+    if (missing > 0) {
+      const missingList = missingNames.slice(0, 3).join(", ");
+      const shown = Math.min(3, missingNames.length);
+      const more = missing > shown ? ` and ${missing - shown} more` : "";
+      const target = missingList
+        ? `${missingList}${more}`
+        : `${missing} employee${missing === 1 ? "" : "s"}`;
+      return {
+        department: d.name,
+        priority: missing / headcount >= 0.25 ? "High" : "Medium",
+        finding: `${missing} of ${headcount} active ${d.name} employees had no entries ${periodName}; ${tasks} tasks (${hours} h, ${share}% of planned hours) were recorded.`,
+        action: `Have the ${d.name} manager follow up with ${target} and confirm ${d.name} plans are entered.`,
+        measure: `Next report: ${d.name} participation reaches ${headcount} of ${headcount} employees.`
+      };
+    }
+
+    const delayed = d.topDelayedTask;
+    if (d.openTasks > 0 || (delayed && delayed.periodOccurrences > 0)) {
+      const inPeriod = delayed && delayed.periodOccurrences > 0;
+      const repeatCount = inPeriod ? delayed.periodOccurrences : 0;
+      let finding;
+      if (inPeriod && repeatCount > 1) {
+        finding = `"${delayed.title}" has ${repeatCount} open/unfinished entries (${delayed.periodHours} h) in ${d.name} ${periodName}; ${d.openTasks} ${d.name} task${d.openTasks === 1 ? "" : "s"} are In Progress or Not Completed.`;
+      } else if (inPeriod) {
+        finding = `"${delayed.title}" is marked ${delayed.latestStatus} in ${d.name} ${periodName} (${delayed.periodHours} h); ${d.openTasks} ${d.name} task${d.openTasks === 1 ? "" : "s"} remain open.`;
+      } else {
+        finding = `${d.openTasks} ${d.name} task${d.openTasks === 1 ? "" : "s"} (${d.openHours} h of ${hours} h planned) are marked In Progress or Not Completed.`;
+      }
+      const priority =
+        (inPeriod && delayed.notCompleted >= 1) || d.openTasks >= 3 ? "High" : "Medium";
+      const action = inPeriod
+        ? `Review "${delayed.title}" with the ${d.name} manager, remove blockers and agree a completion date.`
+        : `Review open ${d.name} tasks with the manager, remove blockers and confirm completion dates.`;
+      const measure = inPeriod
+        ? `Next report: "${delayed.title}" closed or reassigned; ${d.name} open tasks at or below ${Math.max(0, d.openTasks - 1)}.`
+        : `Next report: open ${d.name} tasks reduced below ${d.openTasks}.`;
+      return { department: d.name, priority, finding, action, measure };
+    }
+
+    const repetitive = d.topRepetitiveTask;
+    if (repetitive) {
+      return {
+        department: d.name,
+        priority: repetitive.totalHours >= 10 ? "High" : "Medium",
+        finding: `"${repetitive.title}" appears ${repetitive.occurrences} times over ${repetitive.distinctDays} days in ${d.name}, totalling ${repetitive.totalHours} h (avg ${repetitive.avgMinutes} min).`,
+        action: `Review whether "${repetitive.title}" can be standardised, automated or shared within ${d.name}.`,
+        measure: `Next report: planned hours for "${repetitive.title}" reduced without delaying ${d.name} output.`
+      };
+    }
+
+    const longRunning = d.topLongRunningTask;
+    if (longRunning) {
+      return {
+        department: d.name,
+        priority: longRunning.spanDays >= 30 ? "High" : "Medium",
+        finding: `"${longRunning.title}" has run for ${longRunning.spanDays} days across ${longRunning.distinctDays} logged days in ${d.name} (${longRunning.totalHours} h planned).`,
+        action: `Set milestones and a completion date for "${longRunning.title}" with the ${d.name} manager.`,
+        measure: `Next report: dated milestone or completion status for "${longRunning.title}".`
+      };
+    }
+
+    const workloadGap = share - (d.headcountShare || 0);
+    if (workloadGap >= 10 && hours >= 2) {
+      return {
+        department: d.name,
+        priority: "Medium",
+        finding: `${d.name} carries ${share}% of planned hours (${hours} h across ${tasks} tasks) with ${d.headcountShare}% of active headcount.`,
+        action: `Review ${d.name} priorities with the manager and rebalance low-priority work or reinforce capacity.`,
+        measure: `Next report: ${d.name} work share within 10 points of its headcount share.`
+      };
+    }
+
+    const topCategory = d.topCategory;
+    if (topCategory && topCategory.share >= 60 && tasks >= 4) {
+      return {
+        department: d.name,
+        priority: "Low",
+        finding: `${topCategory.name} takes ${topCategory.share}% of ${d.name} planned time (${topCategory.hours} of ${hours} h).`,
+        action: `Confirm ${topCategory.name} is the main ${d.name} priority and protect capacity for it.`,
+        measure: `Next report: ${topCategory.name} remains aligned with ${d.name} priorities and capacity.`
+      };
+    }
+
+    return {
+      department: d.name,
+      priority: "Low",
+      finding: `${submitted} of ${headcount} ${d.name} employees logged ${tasks} tasks (${hours} h, ${share}% of planned hours); no major exception detected.`,
+      action: `Keep the ${d.name} plan under review and verify the top category (${topCategory ? topCategory.name : "none"}) matches priorities.`,
+      measure: `Next report: ${d.name} participation stays at ${d.participationRate}% or higher.`
+    };
+  });
+}
+
+/** Fills any AI department gaps with deterministic rule-based department actions. */
+export function mergeDepartmentInsights(aiDepartmentInsights, analytics) {
+  const fallback = buildFallbackDepartmentInsights(analytics);
+  const supplied = Array.isArray(aiDepartmentInsights) ? aiDepartmentInsights : [];
+  if (!fallback.length) return supplied;
+  const byName = new Map();
+  for (const item of supplied) {
+    const key = String(item?.department || "").trim().toLowerCase();
+    if (key) byName.set(key, item);
+  }
+  return fallback.map((fb) => {
+    const ai = byName.get(fb.department.toLowerCase());
+    if (!ai) return fb;
+    return {
+      department: fb.department,
+      priority: ai.priority || fb.priority,
+      finding: ai.finding || fb.finding,
+      action: ai.action || fb.action,
+      measure: ai.measure || fb.measure
+    };
+  });
+}
+
 /** Rule-based concise insights used when the AI provider is unavailable or fails. */
 export function buildFallbackInsights(analytics) {
   const insights = [];
   const { snapshot, participation, patterns } = analytics;
   const periodWork = analytics.periodWork || analytics.selectedDay;
-  const period = analytics.period || {
-    type: analytics.reportType || "daily",
-    startDate: analytics.reportDate,
-    endDate: analytics.reportDate,
-    days: 1
-  };
+  const period = periodOf(analytics);
   const multiDay = period.days > 1;
   const periodName = multiDay ? "this period" : "this date";
 
@@ -703,14 +1158,18 @@ export function buildFallbackInsights(analytics) {
       finding: multiDay
         ? `${participation.missing} of ${snapshot.activeEmployees} active employees have no task entry between ${period.startDate} and ${period.endDate}${coverage}.`
         : `${participation.missing} of ${snapshot.activeEmployees} active employees have no task entry for ${period.endDate}.`,
-      action: `Ask managers to confirm submissions from ${names.join(", ")}${more}.`
+      action: `Ask managers to confirm submissions from ${names.join(", ")}${more}.`,
+      measure: multiDay
+        ? `Next report: all ${snapshot.activeEmployees} employees submit at least once and daily coverage reaches 80%.`
+        : `Next report: all ${snapshot.activeEmployees} active employees submit a sheet.`
     });
   } else if (multiDay && participation.avgDailySubmissionRate < 80) {
     insights.push({
       priority: participation.avgDailySubmissionRate < 50 ? "High" : "Medium",
       title: "Daily participation is uneven",
       finding: `Entries were logged on ${participation.daysCovered} of ${period.days} days; an average of ${participation.avgDailySubmitted} of ${snapshot.activeEmployees} employees logged tasks per day (${participation.avgDailySubmissionRate}%).`,
-      action: "Remind managers to confirm daily sheets are completed throughout the period."
+      action: "Remind managers to confirm daily sheets are completed throughout the period.",
+      measure: "Next report: daily coverage at least 80% of active employees."
     });
   }
 
@@ -733,7 +1192,8 @@ export function buildFallbackInsights(analytics) {
       priority: "High",
       title: "Review delayed or unfinished work",
       finding,
-      action: "Ask the owner for the blocker and a firm completion date."
+      action: `Ask the owner for the blocker and a firm completion date for "${delayed.title}".`,
+      measure: `Next report: "${delayed.title}" closed, reassigned or has a confirmed completion date.`
     });
   }
 
@@ -747,7 +1207,8 @@ export function buildFallbackInsights(analytics) {
       priority: longRunning.spanDays >= 30 ? "High" : "Medium",
       title: "Long-running work needs a deadline",
       finding: `"${longRunning.title}" has appeared on ${longRunning.distinctDays} days over ${longRunning.spanDays} days (${longRunning.totalHours} h planned${periodNote}).`,
-      action: "Review scope, assign milestones and agree a completion date with the owner."
+      action: `Review scope with the owner, assign milestones and agree a completion date for "${longRunning.title}".`,
+      measure: `Next report: a dated milestone or completion status for "${longRunning.title}".`
     });
   }
 
@@ -763,7 +1224,8 @@ export function buildFallbackInsights(analytics) {
       priority: repetitive.totalHours >= 10 ? "High" : "Medium",
       title: "High-effort repetitive task",
       finding: `"${repetitive.title}" appears ${repetitive.occurrences} times over ${repetitive.distinctDays} days, totalling ${repetitive.totalHours} h (avg ${repetitive.avgMinutes} min${periodNote}).`,
-      action: "Check whether it can be standardised, automated, delegated or reduced."
+      action: `Decide whether "${repetitive.title}" can be standardised, automated, delegated or reduced.`,
+      measure: `Next report: planned hours for "${repetitive.title}" reduced without delaying output.`
     });
   }
 
@@ -774,7 +1236,8 @@ export function buildFallbackInsights(analytics) {
       priority: "Medium",
       title: "Review the longest planned task",
       finding: `"${longTask.title}" is planned for ${longTask.hours} h for ${longTask.employee} (${longTask.department})${when}.`,
-      action: "Confirm the scope and whether the time block is realistic."
+      action: "Confirm the scope of the longest task and whether the time block is realistic.",
+      measure: "Next report: task scope and planned duration confirmed."
     });
   }
 
@@ -787,7 +1250,49 @@ export function buildFallbackInsights(analytics) {
       priority: "Medium",
       title: "Check concentrated workload",
       finding,
-      action: "Review priorities and redistribute low-priority work if needed."
+      action: `Review ${heavy.department} priorities with the manager and redistribute low-priority work if needed.`,
+      measure: "Next report: no employee above 10 planned hours in one day."
+    });
+  }
+
+  const unassigned = (analytics.departments || []).find((d) => d.name === "Unassigned");
+  if (unassigned && unassigned.share >= 5) {
+    insights.push({
+      priority: unassigned.share >= 15 ? "Medium" : "Low",
+      title: "Assign owners to unassigned work",
+      finding: `${unassigned.hours} h (${unassigned.share}% of planned time, ${unassigned.tasks} tasks) sits under the Unassigned department.`,
+      action: "Assign departments and owners to the affected employees so work can be tracked by team.",
+      measure: "Next report: Unassigned department share below 5% of planned hours."
+    });
+  }
+
+  const deptImbalance = (analytics.departmentInsights || [])
+    .filter((d) => d.headcount > 0 && d.hours >= 2 && d.share - d.headcountShare >= 10)
+    .sort((a, b) => b.share - b.headcountShare - (a.share - a.headcountShare))[0];
+  if (deptImbalance) {
+    insights.push({
+      priority: "Medium",
+      title: "Department workload exceeds headcount share",
+      finding: `${deptImbalance.name} accounts for ${deptImbalance.share}% of planned hours (${deptImbalance.hours} h, ${deptImbalance.tasks} tasks) with ${deptImbalance.headcountShare}% of active headcount.`,
+      action: `Review ${deptImbalance.name} priorities with its manager and rebalance low-priority work or reinforce capacity.`,
+      measure: `Next report: ${deptImbalance.name} work share within 10 points of headcount share.`
+    });
+  }
+
+  const completedStatus = (analytics.statusMix || []).find((s) => s.status === "Completed");
+  const completedCount = completedStatus?.count || 0;
+  const completionRate = snapshot.tasksPlanned ? round1((completedCount / snapshot.tasksPlanned) * 100) : 0;
+  const openOpen = (analytics.statusMix || [])
+    .filter((s) => ["In Progress", "Not Completed"].includes(s.status))
+    .reduce((sum, s) => sum + s.count, 0);
+  const plannedCount = (analytics.statusMix || []).find((s) => s.status === "Planned")?.count || 0;
+  if (snapshot.tasksPlanned >= 3 && completionRate < 70) {
+    insights.push({
+      priority: completionRate < 40 ? "Medium" : "Low",
+      title: "Task status updates need attention",
+      finding: `Only ${completedCount} of ${snapshot.tasksPlanned} tasks (${completionRate}%) are marked Completed; ${openOpen} are In Progress or Not Completed and ${plannedCount} remain Planned.`,
+      action: "Ask managers to confirm blockers on open tasks and update task statuses before the next report.",
+      measure: "Next report: at least 80% of due tasks marked Completed or updated."
     });
   }
 
@@ -798,15 +1303,25 @@ export function buildFallbackInsights(analytics) {
       finding: multiDay
         ? `${snapshot.submitted} of ${snapshot.activeEmployees} active employees logged ${snapshot.tasksPlanned} tasks from ${period.startDate} to ${period.endDate}; ${snapshot.totalHours} h planned.`
         : `${snapshot.submitted} of ${snapshot.activeEmployees} active employees submitted tasks; ${snapshot.tasksPlanned} tasks total ${snapshot.totalHours} h planned.`,
-      action: "Continue monitoring recurring work and participation."
+      action: "Continue monitoring recurring work and participation.",
+      measure: "Next report: participation and delivery stay at current levels."
     });
   }
 
+  insights.sort((a, b) => (PRIORITY_RANK[a.priority] ?? 1) - (PRIORITY_RANK[b.priority] ?? 1));
+  const topDept = (analytics.departments || [])[0];
+  const deptNote = topDept ? ` Largest department share: ${topDept.name} (${topDept.share}%, ${topDept.hours} h).` : "";
   const summary = multiDay
-    ? `${snapshot.submitted} of ${snapshot.activeEmployees} active employees logged ${snapshot.tasksPlanned} tasks from ${period.startDate} to ${period.endDate} (${period.days} days, ${snapshot.totalHours} h planned; avg ${snapshot.avgDailyHours} h/day). Top focus: ${insights[0].title.toLowerCase()}.`
-    : `${snapshot.submitted} of ${snapshot.activeEmployees} active employees logged ${snapshot.tasksPlanned} tasks (${snapshot.totalHours} h planned). Top focus: ${insights[0].title.toLowerCase()}.`;
+    ? `${snapshot.submitted} of ${snapshot.activeEmployees} active employees logged ${snapshot.tasksPlanned} tasks from ${period.startDate} to ${period.endDate} (${period.days} days, ${snapshot.totalHours} h planned; avg ${snapshot.avgDailyHours} h/day). Top focus: ${insights[0].title.toLowerCase()}.${deptNote}`
+    : `${snapshot.submitted} of ${snapshot.activeEmployees} active employees logged ${snapshot.tasksPlanned} tasks (${snapshot.totalHours} h planned). Top focus: ${insights[0].title.toLowerCase()}.${deptNote}`;
 
-  return { summary, insights: insights.slice(0, 6), source: "fallback", model: null };
+  return {
+    summary,
+    insights: insights.slice(0, 8),
+    departmentInsights: buildFallbackDepartmentInsights(analytics),
+    source: "fallback",
+    model: null
+  };
 }
 
 const AI_SCHEMA = {
@@ -818,21 +1333,38 @@ const AI_SCHEMA = {
       summary: { type: "string" },
       insights: {
         type: "array",
-        maxItems: 6,
+        maxItems: 8,
         items: {
           type: "object",
           properties: {
             priority: { type: "string", enum: ["High", "Medium", "Low"] },
             title: { type: "string" },
             finding: { type: "string" },
-            action: { type: "string" }
+            action: { type: "string" },
+            measure: { type: "string" }
           },
-          required: ["priority", "title", "finding", "action"],
+          required: ["priority", "title", "finding", "action", "measure"],
+          additionalProperties: false
+        }
+      },
+      departmentInsights: {
+        type: "array",
+        maxItems: 16,
+        items: {
+          type: "object",
+          properties: {
+            department: { type: "string" },
+            priority: { type: "string", enum: ["High", "Medium", "Low"] },
+            finding: { type: "string" },
+            action: { type: "string" },
+            measure: { type: "string" }
+          },
+          required: ["department", "priority", "finding", "action", "measure"],
           additionalProperties: false
         }
       }
     },
-    required: ["summary", "insights"],
+    required: ["summary", "insights", "departmentInsights"],
     additionalProperties: false
   }
 };
@@ -842,27 +1374,37 @@ Use ONLY the JSON data provided. Never invent facts, names, numbers, causes or d
 Write very simple, direct English in short sentences. No jargon, no filler, no repetition.
 
 The JSON describes the report period in "period" (type, startDate, endDate, days). All totals, category/department breakdowns, status mix, participation and periodWork are aggregated across EVERY day in that period. The patterns object uses a longer history window ending on period.endDate; each work pattern includes periodOccurrences and periodHours for work logged inside the report period. Use those when describing what happened in this period, and use spanDays, distinctDays and occurrences for long-running or repetitive signals.
+The "departmentInsights" list has one deterministic metrics row per department: headcount, submitted, missing, participationPct, dailyCoveragePct, tasks, hours, sharePct vs headcountPct, topCategory, status counts, openTasks, openHours, completionPct, and each department's top delayed, long-running and repetitive work.
 
 The PDF already shows the exact category and department percentage breakdown separately. Do NOT repeat those tables; use them only as supporting evidence for an insight.
 
 Return:
 - summary: 2-3 short sentences with the most important takeaway for the report period and the biggest pattern. For a weekly, monthly or custom multi-day report, mention the date range or number of days and aggregate the whole period instead of only the last day.
-- insights: 4 to 6 items maximum, ordered by priority. Focus on what the CEO can actually act on:
+- insights: 6 to 8 items maximum, ordered by priority. Focus on what the CEO can actually act on:
   1) work ongoing for a long time (longRunningTasks: spanDays, distinctDays, recentOccurrences, periodOccurrences),
   2) delays/rework (delayedTasks, incompleteTasks; only where status data supports it - do not treat bare "Planned" status as delayed),
   3) repetitive time-consuming tasks that could be automated, templated, delegated or cut (repetitiveTasks: totalHours, occurrences, distinctDays, avgMinutes, periodOccurrences),
-  4) long single-day tasks, workload concentration (heavyLoadEmployees: peakDayHours, peakDayDate), missing or uneven participation, or department work share vs headcount share.
-  5) If the "Unassigned" department has a material work share, flag missing department/owner data as a data-hygiene action.
+  4) long single-day tasks, workload concentration (heavyLoadEmployees: peakDayHours, peakDayDate), missing or uneven participation, or department work share vs headcount share,
+  5) task status hygiene when many tasks are still Planned or have no Completed update,
+  6) If the "Unassigned" department has a material work share, flag missing department/owner data as a data-hygiene action.
 When the data supports it, cover at least one long-running work insight and one repetitive/time-consuming task insight as separate items; do not duplicate the same task across two insights.
+- departmentInsights: ONE item for EVERY department in the "departmentInsights" JSON list, using the exact department name. Order them by priority (High first) then by planned hours. Base each item on that department's own numbers: participation gap, open/delayed work, repetitive or long-running pattern, workload share vs headcount share, or top-category concentration. Do not add or rename departments.
 Be precise with shares: say "largest share" unless a share is above 50%.
 Use "this period" or actual dates when period.days > 1; do not say "today" or "selected date" for multi-day reports.
 Priority guide: delays/unfinished work and severe workload concentration are High; missing or uneven participation above 10% (or daily coverage below 80%) is at least Medium; high-hour repetitive or long-running work is Medium or High depending on effort; minor data hygiene is Low.
-Do not put an individual's name in an insight title; frame workload as a team/system issue (the finding may name the person). Use plain ASCII punctuation (regular hyphens and quotes only). Keep each finding under 28 words and each action under 22 words.
-Each insight must have:
+Do not put an individual's name in an insight title; frame workload as a team/system issue (the finding may name the person). Use plain ASCII punctuation (regular hyphens and quotes only). Keep each finding under 28 words, each action under 24 words and each measure under 18 words.
+Each main insight must have:
 - priority: High, Medium or Low
 - title: max 6 words, specific
 - finding: ONE short sentence with the key evidence (task/title/person/department and numbers)
-- action: ONE concrete, practical next step the CEO can assign or ask for.
+- action: ONE concrete next step: what the CEO should ask, which role/team/department manager should own it (use only roles/teams present in the data; never invent names), and the outcome to achieve
+- measure: ONE short, checkable follow-up metric or checkpoint for the next report based on the data (for example participation %, open tasks, hours reduced, dated milestone)
+Each department insight must have:
+- department: exact department name from the JSON
+- priority: High, Medium or Low
+- finding: ONE short sentence with that department's key evidence and numbers
+- action: ONE concrete next step for that department's manager/team
+- measure: ONE checkable follow-up metric for the next report
 Avoid generic advice. If data is sparse, say so and suggest the single best next step. Do not label individuals as poor performers; focus on work systems and follow-up. Planned minutes are self-reported plans, not verified actual time or productivity.`;
 
 function cleanText(value, maxLength) {
@@ -885,16 +1427,34 @@ export function normalizeAiInsights(raw) {
   if (!Array.isArray(raw.insights)) return null;
   const priorityMap = { high: "High", medium: "Medium", low: "Low" };
   const insights = raw.insights
-    .slice(0, 6)
+    .slice(0, 8)
     .map((item) => ({
       priority: priorityMap[String(item?.priority || "").toLowerCase()] || "Medium",
       title: cleanText(item?.title, 90),
       finding: cleanText(item?.finding, 260),
-      action: cleanText(item?.action, 240)
+      action: cleanText(item?.action, 240),
+      measure: cleanText(item?.measure, 200)
     }))
     .filter((item) => item.title && item.finding && item.action);
   if (!insights.length) return null;
-  return { summary, insights };
+
+  const departmentMap = new Map();
+  if (Array.isArray(raw.departmentInsights)) {
+    for (const item of raw.departmentInsights.slice(0, 16)) {
+      const department = cleanText(item?.department, 80);
+      const finding = cleanText(item?.finding, 260);
+      const action = cleanText(item?.action, 240);
+      if (!department || !finding || !action) continue;
+      departmentMap.set(department.toLowerCase(), {
+        department,
+        priority: priorityMap[String(item?.priority || "").toLowerCase()] || "Medium",
+        finding,
+        action,
+        measure: cleanText(item?.measure, 200)
+      });
+    }
+  }
+  return { summary, insights, departmentInsights: [...departmentMap.values()] };
 }
 
 function parseJsonContent(content) {
@@ -920,7 +1480,7 @@ async function requestCompletion({ url, apiKey, model, messages, responseFormat,
     model,
     messages,
     temperature: 0.2,
-    max_tokens: 1200
+    max_tokens: 1800
   };
   // gpt-oss spends most of its budget on hidden reasoning unless kept low; low is enough for this brief.
   if (String(model).startsWith("openai/gpt-oss")) {
@@ -999,7 +1559,13 @@ export async function generateCeoInsights(analytics) {
     const parsed = parseJsonContent(content);
     const normalized = normalizeAiInsights(parsed);
     if (!normalized) throw new Error("AI response did not match the expected JSON structure.");
-    return { ...normalized, source: "ai", model };
+    return {
+      summary: normalized.summary,
+      insights: normalized.insights,
+      departmentInsights: mergeDepartmentInsights(normalized.departmentInsights, analytics),
+      source: "ai",
+      model
+    };
   } catch (e) {
     console.error("[CEO report] AI insights unavailable, using fallback:", e.message);
     return buildFallbackInsights(analytics);
