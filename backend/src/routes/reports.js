@@ -43,139 +43,8 @@ function sectionTitle(doc, text) {
   doc.moveDown(0.35);
 }
 
-const TABLE_PAD_X = 4;
-const TABLE_PAD_Y = 4;
-const TABLE_HEADER_SIZE = 6.9;
-const TABLE_LINE_GAP = 1.15;
-
-function normalizeTableCell(cell) {
-  if (cell && typeof cell === "object" && !Array.isArray(cell)) {
-    if (cell.pill) return cell;
-    if (Array.isArray(cell.parts)) return cell;
-  }
-  if (Array.isArray(cell)) return { parts: cell };
-  return { parts: [{ text: cell == null || cell === "" ? "-" : String(cell) }] };
-}
-
-function tableCellPart(rawPart) {
-  const part = typeof rawPart === "string" ? { text: rawPart } : rawPart || {};
-  return {
-    text: String(part.text ?? ""),
-    font: part.font || "Helvetica",
-    size: part.size || 7.8,
-    color: part.color || COLORS.body,
-    lineGap: part.lineGap ?? TABLE_LINE_GAP,
-    mt: part.mt || 0
-  };
-}
-
-function measureTableCell(doc, cell, innerWidth) {
-  const normalized = normalizeTableCell(cell);
-  if (normalized.pill) return 13;
-  let height = 0;
-  normalized.parts.forEach((rawPart, index) => {
-    const part = tableCellPart(rawPart);
-    if (index > 0) height += part.mt;
-    if (!part.text) return;
-    height += doc.font(part.font).fontSize(part.size).heightOfString(part.text, {
-      width: innerWidth,
-      lineGap: part.lineGap
-    });
-  });
-  return Math.max(height, 12);
-}
-
-function drawTableCell(doc, cell, x, y, width, innerWidth) {
-  const normalized = normalizeTableCell(cell);
-  if (normalized.pill) {
-    const label = String(normalized.pill).toUpperCase();
-    const size = 6.3;
-    doc.font("Helvetica-Bold").fontSize(size);
-    const pillWidth = Math.min(innerWidth, doc.widthOfString(label) + 8);
-    doc
-      .roundedRect(x + TABLE_PAD_X, y + 1, pillWidth, 13, 6.5)
-      .fill(PRIORITY_COLORS[normalized.pill] || PRIORITY_COLORS.Medium);
-    doc.fillColor(COLORS.white).font("Helvetica-Bold").fontSize(size).text(label, x + TABLE_PAD_X + 4, y + 3.6, {
-      lineBreak: false
-    });
-    return;
-  }
-
-  let cursor = y;
-  normalized.parts.forEach((rawPart, index) => {
-    const part = tableCellPart(rawPart);
-    if (index > 0) cursor += part.mt;
-    if (!part.text) return;
-    doc.font(part.font).fontSize(part.size).fillColor(part.color);
-    doc.text(part.text, x + TABLE_PAD_X, cursor, { width: innerWidth, lineGap: part.lineGap });
-    cursor += doc.heightOfString(part.text, { width: innerWidth, lineGap: part.lineGap });
-  });
-}
-
-function drawTableHeader(doc, columns, left, totalWidth) {
-  const height = 20;
-  const top = doc.y;
-  doc.rect(left, top, totalWidth, height).fill(COLORS.ink);
-  let x = left;
-  columns.forEach((col) => {
-    doc
-      .fillColor(COLORS.white)
-      .font("Helvetica-Bold")
-      .fontSize(TABLE_HEADER_SIZE)
-      .text(col.header.toUpperCase(), x + TABLE_PAD_X, top + 6.6, {
-        width: col.width - TABLE_PAD_X * 2,
-        lineBreak: false
-      });
-    x += col.width;
-  });
-  doc.y = top + height;
-  doc.x = left;
-  return height;
-}
-
-function renderTable(doc, columns, rows) {
-  const left = doc.page.margins.left;
-  const totalWidth = columns.reduce((sum, col) => sum + col.width, 0);
-  const bottomLimit = () => doc.page.height - doc.page.margins.bottom - 20;
-  drawTableHeader(doc, columns, left, totalWidth);
-
-  rows.forEach((row, rowIndex) => {
-    const cells = columns.map((col, index) => normalizeTableCell(row[index]));
-    const contentHeight = Math.max(
-      ...cells.map((cell, index) => measureTableCell(doc, cell, columns[index].width - TABLE_PAD_X * 2)),
-      12
-    );
-    const rowHeight = contentHeight + TABLE_PAD_Y * 2;
-
-    if (doc.y + rowHeight > bottomLimit()) {
-      doc.addPage();
-      drawTableHeader(doc, columns, left, totalWidth);
-    }
-
-    const top = doc.y;
-    if (rowIndex % 2 === 1) {
-      doc.rect(left, top, totalWidth, rowHeight).fill(COLORS.soft);
-    }
-
-    let x = left;
-    cells.forEach((cell, index) => {
-      const width = columns[index].width;
-      drawTableCell(doc, cell, x, top + TABLE_PAD_Y, width, width - TABLE_PAD_X * 2);
-      if (index > 0) {
-        doc.lineWidth(0.4).strokeColor(COLORS.line).moveTo(x, top).lineTo(x, top + rowHeight).stroke();
-      }
-      x += width;
-    });
-
-    doc
-      .lineWidth(0.4)
-      .strokeColor(COLORS.line)
-      .moveTo(left, top + rowHeight)
-      .lineTo(left + totalWidth, top + rowHeight)
-      .stroke();
-    doc.y = top + rowHeight;
-    doc.x = left;
-  });
+function ensureSpace(doc, needed = 72) {
+  if (doc.y + needed > doc.page.height - doc.page.margins.bottom - 20) doc.addPage();
 }
 
 function drawKpi(doc, x, y, w, label, value) {
@@ -203,21 +72,45 @@ function renderInsights(doc, ai) {
   doc.fillColor(COLORS.ink).font("Helvetica-Bold").fontSize(12).text("Actionable insights");
   doc.moveDown(0.35);
 
-  const columns = [
-    { header: "Priority", width: 46 },
-    { header: "Insight", width: 88 },
-    { header: "Finding", width: 142 },
-    { header: "Action", width: 133 },
-    { header: "Measure", width: 90 }
-  ];
-  const rows = ai.insights.map((insight, index) => [
-    { pill: insight.priority || "Medium" },
-    [{ text: `${index + 1}. ${insight.title}`, font: "Helvetica-Bold", color: COLORS.ink, size: 7.8 }],
-    insight.finding,
-    insight.action,
-    [{ text: insight.measure || "-", size: 7.4, color: COLORS.muted }]
-  ]);
-  renderTable(doc, columns, rows);
+  ai.insights.forEach((insight, index) => {
+    ensureSpace(doc, 118);
+    const top = doc.y;
+    const priority = insight.priority || "Medium";
+    const color = PRIORITY_COLORS[priority] || PRIORITY_COLORS.Medium;
+    const label = String(priority).toUpperCase();
+
+    doc.font("Helvetica-Bold").fontSize(7.5);
+    const pillWidth = doc.widthOfString(label) + 13;
+    doc.roundedRect(48, top, pillWidth, 14, 7).fill(color);
+    doc.fillColor(COLORS.white).font("Helvetica-Bold").fontSize(7.5).text(label, 54.5, top + 3.7, {
+      lineBreak: false
+    });
+
+    doc.fillColor(COLORS.ink).font("Helvetica-Bold").fontSize(10.5);
+    doc.text(`${index + 1}. ${insight.title}`, 48 + pillWidth + 8, top - 1, {
+      width: doc.page.width - doc.page.margins.left - doc.page.margins.right - pillWidth - 8
+    });
+    doc.y = Math.max(doc.y, top + 17);
+    doc.x = doc.page.margins.left;
+
+    doc.fontSize(9.2).fillColor(COLORS.body);
+    doc.font("Helvetica-Bold").fillColor(COLORS.ink).text("Finding: ", { continued: true });
+    doc.font("Helvetica").fillColor(COLORS.body).text(insight.finding, { lineGap: 1.5 });
+    doc.moveDown(0.15);
+    doc.font("Helvetica-Bold").fillColor(COLORS.teal).text("Action: ", { continued: true });
+    doc.font("Helvetica").fillColor(COLORS.body).text(insight.action, { lineGap: 1.5 });
+    if (insight.measure) {
+      doc.moveDown(0.1);
+      doc.font("Helvetica-Bold").fillColor(COLORS.ink).text("Measure: ", { continued: true });
+      doc.font("Helvetica").fillColor(COLORS.body).text(insight.measure, { lineGap: 1.5 });
+    }
+    doc.moveDown(0.45);
+
+    if (index < ai.insights.length - 1) {
+      doc.moveTo(48, doc.y).lineTo(doc.page.width - 48, doc.y).lineWidth(0.5).strokeColor(COLORS.line).stroke();
+      doc.moveDown(0.45);
+    }
+  });
 }
 
 function renderDepartmentInsights(doc, ai, analytics) {
@@ -229,53 +122,66 @@ function renderDepartmentInsights(doc, ai, analytics) {
   const insightByDept = new Map(
     (ai.departmentInsights || []).map((item) => [String(item.department || "").trim().toLowerCase(), item])
   );
-  const columns = [
-    { header: "Department", width: 66 },
-    { header: "Priority", width: 46 },
-    { header: "Key numbers", width: 112 },
-    { header: "Finding", width: 120 },
-    { header: "Action & measure", width: 155 }
-  ];
-  const rows = departments.map((dept) => {
-    const insight = insightByDept.get(String(dept.name).trim().toLowerCase()) || {};
-    const keyParts = [
-      { text: `${dept.hours.toFixed(2)} h (${dept.share.toFixed(1)}% of hours)`, size: 7.2 },
-      {
-        text: `${dept.tasks} task${dept.tasks === 1 ? "" : "s"} · ${
-          dept.headcount
-            ? `${dept.submitted}/${dept.headcount} logged (${dept.participationRate.toFixed(1)}%)`
-            : "No active employees"
-        }`,
-        size: 7.2,
-        mt: 1.5
-      },
-      {
-        text: `${dept.completedTasks} completed · ${dept.openTasks} open · ${dept.statusCounts.Planned} planned`,
-        size: 7.1,
-        color: COLORS.muted,
-        mt: 1.5
-      }
-    ];
+  departments.forEach((dept, index) => {
+    ensureSpace(doc, 150);
+    const insight = insightByDept.get(String(dept.name).trim().toLowerCase());
+    const top = doc.y;
+    const priority = insight?.priority || "Medium";
+    const color = PRIORITY_COLORS[priority] || PRIORITY_COLORS.Medium;
+    const label = priority.toUpperCase();
+
+    doc.font("Helvetica-Bold").fontSize(7.5);
+    const pillWidth = doc.widthOfString(label) + 13;
+    doc.roundedRect(48, top, pillWidth, 14, 7).fill(color);
+    doc.fillColor(COLORS.white).font("Helvetica-Bold").fontSize(7.5).text(label, 54.5, top + 3.7, {
+      lineBreak: false
+    });
+
+    doc.fillColor(COLORS.ink).font("Helvetica-Bold").fontSize(11.5);
+    doc.text(dept.name, 48 + pillWidth + 8, top - 1, {
+      width: doc.page.width - doc.page.margins.left - doc.page.margins.right - pillWidth - 8
+    });
+    doc.y = Math.max(doc.y, top + 17);
+    doc.x = doc.page.margins.left;
+
+    const participation = dept.headcount
+      ? `${dept.submitted}/${dept.headcount} active employees logged work (${dept.participationRate.toFixed(1)}%)`
+      : "No active employees assigned";
+    const metrics = `${dept.hours.toFixed(2)} h planned (${dept.share.toFixed(1)}% of company hours) · ${dept.tasks} task${dept.tasks === 1 ? "" : "s"} · ${participation}`;
+    doc.font("Helvetica").fontSize(8.6).fillColor(COLORS.muted).text(metrics, { lineGap: 1.2 });
+
+    const details = [];
     if (dept.topCategory) {
-      keyParts.push({
-        text: `Top: ${dept.topCategory.name} (${dept.topCategory.share.toFixed(1)}%, ${dept.topCategory.hours.toFixed(1)} h)`,
-        size: 7.1,
-        color: COLORS.muted,
-        mt: 1.5
-      });
+      details.push(
+        `Top category: ${dept.topCategory.name} (${dept.topCategory.hours.toFixed(2)} h, ${dept.topCategory.share.toFixed(1)}%)`
+      );
     }
-    return [
-      [{ text: dept.name, font: "Helvetica-Bold", color: COLORS.ink, size: 7.8 }],
-      { pill: insight.priority || "Medium" },
-      keyParts,
-      insight.finding || "-",
-      [
-        { text: insight.action || "-", size: 7.8 },
-        { text: `Measure: ${insight.measure || "-"}`, size: 7.2, color: COLORS.muted, mt: 2 }
-      ]
-    ];
+    details.push(
+      `Status: ${dept.completedTasks} completed, ${dept.statusCounts["In Progress"]} in progress, ${dept.statusCounts["Not Completed"]} not completed, ${dept.statusCounts.Planned} planned`
+    );
+    if (dept.headcount) details.push(`Avg ${dept.avgHoursPerEmployee.toFixed(1)} h per employee`);
+    doc.text(details.join(" · "), { lineGap: 1.2 });
+    doc.moveDown(0.25);
+
+    if (insight) {
+      doc.font("Helvetica-Bold").fillColor(COLORS.ink).fontSize(9.1).text("Finding: ", { continued: true });
+      doc.font("Helvetica").fillColor(COLORS.body).text(insight.finding, { lineGap: 1.5 });
+      doc.moveDown(0.1);
+      doc.font("Helvetica-Bold").fillColor(COLORS.teal).text("Action: ", { continued: true });
+      doc.font("Helvetica").fillColor(COLORS.body).text(insight.action, { lineGap: 1.5 });
+      if (insight.measure) {
+        doc.moveDown(0.1);
+        doc.font("Helvetica-Bold").fillColor(COLORS.ink).text("Measure: ", { continued: true });
+        doc.font("Helvetica").fillColor(COLORS.body).text(insight.measure, { lineGap: 1.5 });
+      }
+      doc.moveDown(0.5);
+    }
+
+    if (index < departments.length - 1) {
+      doc.moveTo(48, doc.y).lineTo(doc.page.width - 48, doc.y).lineWidth(0.5).strokeColor(COLORS.line).stroke();
+      doc.moveDown(0.5);
+    }
   });
-  renderTable(doc, columns, rows);
 }
 
 function addFooters(doc) {
@@ -348,6 +254,7 @@ r.get(
 
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.setHeader("Cache-Control", "no-store");
 
     const doc = new PDFDocument({ size: "A4", margin: 48, bufferPages: true });
     doc.pipe(res);
