@@ -49,19 +49,23 @@ const TABLE_HEADER_SIZE = 6.9;
 const TABLE_LINE_GAP = 1.15;
 
 function normalizeTableCell(cell) {
-  if (cell && typeof cell === "object" && !Array.isArray(cell) && cell.pill) return cell;
+  if (cell && typeof cell === "object" && !Array.isArray(cell)) {
+    if (cell.pill) return cell;
+    if (Array.isArray(cell.parts)) return cell;
+  }
   if (Array.isArray(cell)) return { parts: cell };
   return { parts: [{ text: cell == null || cell === "" ? "-" : String(cell) }] };
 }
 
 function tableCellPart(rawPart) {
+  const part = typeof rawPart === "string" ? { text: rawPart } : rawPart || {};
   return {
-    text: String(rawPart.text ?? ""),
-    font: rawPart.font || "Helvetica",
-    size: rawPart.size || 7.8,
-    color: rawPart.color || COLORS.body,
-    lineGap: rawPart.lineGap ?? TABLE_LINE_GAP,
-    mt: rawPart.mt || 0
+    text: String(part.text ?? ""),
+    font: part.font || "Helvetica",
+    size: part.size || 7.8,
+    color: part.color || COLORS.body,
+    lineGap: part.lineGap ?? TABLE_LINE_GAP,
+    mt: part.mt || 0
   };
 }
 
