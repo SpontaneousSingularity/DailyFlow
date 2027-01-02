@@ -34,7 +34,6 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
-  Sparkles,
   Sun,
   Target,
   Timer,
@@ -49,6 +48,7 @@ import {
 } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { api, getToken, setAuthToken } from "./api";
+import logoMark from "./assets/logo-mark.png";
 
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
@@ -2316,7 +2316,7 @@ export default function App() {
           <div className="auth-orb orb-two" />
           <div className="auth-hero-inner">
             <div className="brand brand-light">
-              <span className="brand-logo"><Sparkles size={20} /></span>
+              <span className="brand-logo"><img src={logoMark} alt="" /></span>
               <div><strong>DailyFlow</strong><small>Work planning, simplified</small></div>
             </div>
 
@@ -2348,7 +2348,7 @@ export default function App() {
         <section className="auth-panel">
           <div className="auth-panel-inner">
             <div className="auth-mobile-brand">
-              <span className="brand-logo"><Sparkles size={19} /></span><strong>DailyFlow</strong>
+              <span className="brand-logo"><img src={logoMark} alt="" /></span><strong>DailyFlow</strong>
             </div>
             <form className="auth-card" onSubmit={login}>
               <div className="auth-card-head">
@@ -2407,7 +2407,7 @@ export default function App() {
     return (
       <div className="splash">
         <span className="brand-logo pulse">
-          <Sparkles size={22} />
+          <img src={logoMark} alt="" />
         </span>
         <p>Loading your workspace…</p>
       </div>
@@ -2577,7 +2577,7 @@ export default function App() {
         <div className="sidebar-head">
           <div className="brand brand-light">
             <span className="brand-logo">
-              <Sparkles size={19} />
+              <img src={logoMark} alt="" />
             </span>
             <div>
               <strong>DailyFlow</strong>
