@@ -3283,6 +3283,8 @@ export default function App() {
                       disabled={locked}
                       readOnly={autoPlannedMinutes !== null}
                       className={autoPlannedMinutes !== null ? "auto-calc" : ""}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onClick={(e) => e.currentTarget.select()}
                       onChange={(e) => setForm({ ...form, plannedMinutes: e.target.value })}
                       required
                     />
